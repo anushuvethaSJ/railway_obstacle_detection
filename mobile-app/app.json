@@ -1,0 +1,27 @@
+{
+  "expo": {
+    "name": "RAILWAY MONITOR",
+    "slug": "railway-monitor",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "package": "com.railwaymonitor.app",
+      "permissions": [
+        "CAMERA",
+        "INTERNET",
+        "ACCESS_NETWORK_STATE"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow RAILWAY MONITOR to access your rear camera for railway track monitoring."
+        }
+      ],
+      "expo-secure-store",
+      "@config-plugins/react-native-webrtc"
+    ]
+  }
+}

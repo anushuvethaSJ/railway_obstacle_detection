@@ -8,6 +8,7 @@ from camera_sessions.router import router as camera_sessions_router
 from alerts.router import router as alerts_router
 from gate_monitoring.router import router as gate_router
 from collision_analysis.router import router as collision_router
+from streaming.router import router as streaming_router
 from websocket.hub import telemetry_hub
 
 settings = get_settings()
@@ -32,6 +33,7 @@ app.include_router(camera_sessions_router)
 app.include_router(alerts_router)
 app.include_router(gate_router)
 app.include_router(collision_router)
+app.include_router(streaming_router)
 
 
 @app.get("/health")
