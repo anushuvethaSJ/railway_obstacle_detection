@@ -9,6 +9,8 @@ from alerts.router import router as alerts_router
 from gate_monitoring.router import router as gate_router
 from collision_analysis.router import router as collision_router
 from streaming.router import router as streaming_router
+from ai_detection.router import router as ai_router
+from train_tracking.router import router as train_tracking_router
 from websocket.hub import telemetry_hub
 
 settings = get_settings()
@@ -34,6 +36,8 @@ app.include_router(alerts_router)
 app.include_router(gate_router)
 app.include_router(collision_router)
 app.include_router(streaming_router)
+app.include_router(ai_router)
+app.include_router(train_tracking_router)
 
 
 @app.get("/health")

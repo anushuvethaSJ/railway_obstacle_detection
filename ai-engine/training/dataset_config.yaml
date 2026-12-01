@@ -1,0 +1,18 @@
+# Custom YOLO Dataset Configuration for Railway Track Obstacles
+# Place images and YOLO-format .txt labels under dataset/images/ and dataset/labels/
+
+path: ./dataset
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: person
+  1: dog
+  2: cat
+  3: cow
+  4: train
+  5: stone
+  6: rock
+  7: debris
+  8: tree_branch
