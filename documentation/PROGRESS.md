@@ -8,7 +8,9 @@
 - **Phase 6 — AI Obstacle Detection**: Completed (`ai-engine/` + `backend/ai_detection/`)
 - **Phase 7 — Train Tracking & Conflict Analysis**: Completed (`ai-engine/train_tracker.py`, `ai-engine/conflict_analyzer.py`, `backend/train_tracking/`, `backend/collision_analysis/`)
 - **Phase 8 — ESP32 Gate Hardware & Wi-Fi**: Completed (`esp32-firmware/`)
-- **Phase 9 — Complete System Integration**: Completed
-  - `backend/ai_detection/bridge.py` connects WebRTC `aiortc` video frames to `RailwayAiPipeline` and broadcasts live detections & alerts
-  - `src/context/AppContext.tsx` handles all WebSocket telemetry events (`SIGNAL_UPDATED`, `DEVICE_HEARTBEAT`, `CAMERA_SESSION_UPDATED`, `TRACK_DETECTION`, `GATE_TELEMETRY`, `COLLISION_ANALYSIS`, `ALERT_CREATED`, `ALERT_ACKNOWLEDGED`)
-- **Phase 10 — End-to-End Testing & Deployment**: Pending
+- **Phase 9 — Complete System Integration**: Completed (`backend/ai_detection/bridge.py`, full WebSocket sync)
+- **Phase 10 — End-to-End Testing & Deployment**: Completed
+  - `documentation/TESTING_GUIDE.md` (35-item verification checklist)
+  - `documentation/DEPLOYMENT_GUIDE.md` (Vercel, FastAPI, AI Engine, Supabase, Expo Dev Build, ESP32)
+  - `documentation/API_REFERENCE.md` (Full REST & WebSocket contract)
+  - Updated root `README.md`
