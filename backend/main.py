@@ -9,7 +9,9 @@ from alerts.router import router as alerts_router
 from gate_monitoring.router import router as gate_router
 from collision_analysis.router import router as collision_router
 from streaming.router import router as streaming_router
+from streaming.manager import stream_manager
 from ai_detection.router import router as ai_router
+from ai_detection.bridge import ai_bridge
 from train_tracking.router import router as train_tracking_router
 from websocket.hub import telemetry_hub
 
@@ -38,6 +40,13 @@ app.include_router(collision_router)
 app.include_router(streaming_router)
 app.include_router(ai_router)
 app.include_router(train_tracking_router)
+
+
+@app.on_event("startup")
+def on_startup():
+    ai_bridge.initialize()
+    if ai_bridge.enabled:
+        stream_manager.set_frame_callback(ai_bridge.on_video_frame)
 
 
 @app.get("/health")

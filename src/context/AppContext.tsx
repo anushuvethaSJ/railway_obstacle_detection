@@ -211,6 +211,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setLastSystemUpdate(event.timestamp || new Date().toISOString());
         if (event.type === 'SIGNAL_UPDATED') {
           backendApi.getSignals().then((r) => r.ok && r.data && setSignals(r.data));
+        } else if (event.type === 'DEVICE_HEARTBEAT') {
+          backendApi.getDevices().then((r) => r.ok && r.data && setDevices(r.data));
+        } else if (event.type === 'CAMERA_SESSION_UPDATED') {
+          backendApi.getCameraSessions().then((r) => r.ok && r.data && setCameraSessions(r.data));
+        } else if (event.type === 'TRACK_DETECTION' && event.payload) {
+          const data = event.payload as {
+            sessionId?: string;
+            signalId?: string;
+            detections?: CameraFeedSession['detectedObjects'];
+          };
+          setCameraSessions((prev) =>
+            prev.map((cam) =>
+              cam.sessionId === data.sessionId || (data.signalId && cam.signalId === data.signalId)
+                ? {
+                    ...cam,
+                    aiProcessingStatus: 'ACTIVE',
+                    detectedObjects: data.detections || [],
+                    lastReceivedFrameAt: event.timestamp || new Date().toISOString(),
+                  }
+                : cam
+            )
+          );
         } else if (event.type === 'GATE_TELEMETRY' && event.payload) {
           setGateTelemetry(event.payload as GateTelemetryState);
         } else if (event.type === 'COLLISION_ANALYSIS' && event.payload) {
@@ -218,6 +240,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } else if (event.type === 'ALERT_CREATED' && event.payload) {
           setAlerts((prev) => [event.payload as SystemAlertRecord, ...prev]);
           playAlertBeep();
+        } else if (event.type === 'ALERT_ACKNOWLEDGED' && event.payload) {
+          const acked = event.payload as SystemAlertRecord;
+          setAlerts((prev) => prev.map((a) => (a.alertId === acked.alertId ? acked : a)));
         }
       }
     );

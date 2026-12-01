@@ -8,8 +8,7 @@
 - **Phase 6 — AI Obstacle Detection**: Completed (`ai-engine/` + `backend/ai_detection/`)
 - **Phase 7 — Train Tracking & Conflict Analysis**: Completed (`ai-engine/train_tracker.py`, `ai-engine/conflict_analyzer.py`, `backend/train_tracking/`, `backend/collision_analysis/`)
 - **Phase 8 — ESP32 Gate Hardware & Wi-Fi**: Completed (`esp32-firmware/`)
-  - Offline-first PIR + MG90S servo + HC-SR04 + buzzer + Red/Green LEDs
-  - Wireless Wi-Fi HTTP POST telemetry + heartbeat + ring-buffer recovery
-  - Electrical safety guide (5V->3.3V ECHO voltage divider, external 5V servo supply)
-- **Phase 9 — Complete System Integration**: Pending
+- **Phase 9 — Complete System Integration**: Completed
+  - `backend/ai_detection/bridge.py` connects WebRTC `aiortc` video frames to `RailwayAiPipeline` and broadcasts live detections & alerts
+  - `src/context/AppContext.tsx` handles all WebSocket telemetry events (`SIGNAL_UPDATED`, `DEVICE_HEARTBEAT`, `CAMERA_SESSION_UPDATED`, `TRACK_DETECTION`, `GATE_TELEMETRY`, `COLLISION_ANALYSIS`, `ALERT_CREATED`, `ALERT_ACKNOWLEDGED`)
 - **Phase 10 — End-to-End Testing & Deployment**: Pending
