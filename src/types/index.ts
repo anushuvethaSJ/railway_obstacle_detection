@@ -1,133 +1,184 @@
-export type Severity = 'info' | 'low' | 'medium' | 'high' | 'critical';
+export type BackendConnectionStatus = 'CONNECTED' | 'CONNECTING' | 'OFFLINE' | 'ERROR';
 
-export type TrackZoneStatus = 
-  | 'SAFE' 
-  | 'OBSTACLE DETECTED' 
-  | 'HUMAN DETECTED' 
-  | 'ANIMAL DETECTED' 
-  | 'CAMERA OFFLINE';
+export type MonitoringDirection = 'DIRECTION_A' | 'DIRECTION_B' | 'BIDIRECTIONAL';
 
-export type ObjectCategory = 'human' | 'animal' | 'stationary_obstacle' | 'track_debris';
+export type UserRole = 'admin' | 'operator' | 'viewer';
 
-export interface BoundingBox {
+export interface UserProfile {
   id: string;
-  category: ObjectCategory;
-  label: string;
-  confidence: number; // 0 to 1 (simulated)
-  x: number; // percentage 0-100
-  y: number; // percentage 0-100
-  width: number; // percentage
-  height: number; // percentage
-  trackClearanceMeters: number;
+  email: string;
+  name: string;
+  role: UserRole;
+  canRegisterSignals: boolean;
+  createdAt: string;
+}
+
+export interface SignalRecord {
+  id: string;
+  signalId: string;
+  signalName: string;
+  prototypeLocation: string;
+  monitoringDirection: MonitoringDirection;
+  isEnabled: boolean;
+  registrationType: 'PREDEFINED' | 'MANUAL';
+  assignmentStatus: 'AVAILABLE' | 'ASSIGNED' | 'DISABLED';
+  assignedDeviceId: string | null;
+  assignedDeviceName: string | null;
+  status: 'ACTIVE' | 'IDLE' | 'OFFLINE' | 'DISABLED';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SignalAssignmentHistory {
+  id: string;
+  signalId: string;
+  deviceId: string;
+  deviceName: string;
+  action: 'ASSIGNED' | 'RELEASED' | 'CREATED' | 'DISABLED' | 'ENABLED' | 'MANUAL_REGISTERED';
+  performedBy: string;
+  timestamp: string;
+}
+
+export type DeviceType = 'ANDROID_PHONE' | 'ESP32_GATE';
+export type DeviceOnlineState = 'ONLINE' | 'OFFLINE' | 'STALE' | 'REVOKED';
+
+export interface RegisteredDevice {
+  id: string;
+  deviceUid: string;
+  deviceName: string;
+  deviceType: DeviceType;
+  platform: string;
+  appVersion: string;
+  assignedSignalId: string | null;
+  onlineState: DeviceOnlineState;
+  lastHeartbeat: string | null;
+  activeSessionId: string | null;
+  isRevoked: boolean;
+  registeredAt: string;
+}
+
+export type StreamStatus = 'STREAMING' | 'CONNECTING' | 'DISCONNECTED' | 'ERROR';
+export type AiProcessingStatus = 'ACTIVE' | 'PAUSED' | 'UNAVAILABLE' | 'ERROR';
+
+export interface DetectedObjectRecord {
+  trackingId: string;
+  className: string;
+  confidence: number;
+  classification: 'STATIONARY' | 'MOVING' | 'UNKNOWN';
+  stationaryDurationSec: number;
+  inTrackRoi: boolean;
+  bbox: [number, number, number, number];
   detectedAt: string;
 }
 
-export interface CameraSource {
-  id: string;
-  name: string;
-  type: 'android_phone' | 'laptop_webcam' | 'ip_cctv';
-  deviceModel: string;
+export interface CameraFeedSession {
+  slot: 'CAMERA_A' | 'CAMERA_B';
+  sessionId: string | null;
+  deviceId: string | null;
+  phoneName: string | null;
+  signalId: string | null;
+  monitoringDirection: MonitoringDirection | null;
+  connectionStatus: DeviceOnlineState | 'UNASSIGNED';
+  streamStatus: StreamStatus;
+  aiProcessingStatus: AiProcessingStatus;
+  detectedObjects: DetectedObjectRecord[];
+  lastReceivedFrameAt: string | null;
+  lastHeartbeatAt: string | null;
+  roiConfigured: boolean;
+  calibrated: boolean;
+}
+
+export type CollisionRiskAssessment =
+  | 'NORMAL'
+  | 'POTENTIAL CONFLICT'
+  | 'HIGH PROTOTYPE RISK'
+  | 'INSUFFICIENT DATA';
+
+export interface TrainTrackingRecord {
+  trainTrackingId: string;
+  cameraSource: 'CAMERA_A' | 'CAMERA_B';
   signalId: string;
-  trackZoneId: string;
-  zoneName: string;
-  status: 'ONLINE' | 'OFFLINE' | 'DEGRADED';
-  streamFps: number;
-  resolution: string;
-  latencyMs: number;
-  lastDetectionTime: string;
-  zoneStatus: TrackZoneStatus;
-  detectedObjects: BoundingBox[];
-  feedUrlPlaceholder: string;
-  isSimulatedDetection: boolean;
+  assignedTrack: string;
+  estimatedDirection: string;
+  estimatedSpeedKmh: number | null;
+  isCalibrated: boolean;
+  detectionConfidence: number;
+  detectedAt: string;
 }
 
-export type GateStatus = 'OPEN' | 'CLOSED';
-export type CrossingZoneStatus = 'CLEAR' | 'OCCUPIED' | 'CHECKING';
+export interface CollisionAnalysisState {
+  riskAssessment: CollisionRiskAssessment;
+  potentialConflictInfo: string;
+  commonConflictPoint: string | null;
+  estimatedTimeToConflictSec: number | null;
+  dataFreshness: 'FRESH' | 'STALE' | 'MISSING';
+  lastEvaluatedAt: string | null;
+  activeTrains: TrainTrackingRecord[];
+  missingRequirements: string[];
+}
 
-export interface GateSensorState {
+export type GateStatus = 'OPEN' | 'CLOSED' | 'UNKNOWN';
+export type ServoScanStatus = 'IDLE' | 'SCANNING' | 'FAULT' | 'OFFLINE';
+
+export interface GateTelemetryState {
+  gateModuleId: string;
   gateStatus: GateStatus;
-  manualOverrideEnabled: boolean;
-  lastGateChangeTime: string;
-  pirMotionDetected: boolean;
-  pirLastTriggerTime: string;
-  servoAngle: number; // 0 to 180 degrees
-  servoDirection: 'CW' | 'CCW'; // scanning back and forth
-  ultrasonicDistanceCm: number; // e.g. 10 - 400cm
-  isObstaclePresent: boolean;
-  crossingZoneStatus: CrossingZoneStatus;
-  detectedCrossingObstacles: {
-    angle: number;
-    distanceCm: number;
-    intensity: number;
-    timestamp: string;
-  }[];
-  trainArrivalImminent: boolean;
-  timeToSimulatedArrivalSec: number;
+  pirMotionDetected: boolean | null;
+  ultrasonicDistanceCm: number | null;
+  servoPositionDeg: number | null;
+  servoScanStatus: ServoScanStatus;
+  obstacleDetected: boolean | null;
+  buzzerActive: boolean | null;
+  redLedActive: boolean | null;
+  greenLedActive: boolean | null;
+  esp32WifiStatus: 'ONLINE' | 'OFFLINE' | 'STALE';
+  lastSensorUpdate: string | null;
 }
 
-export type CollisionRiskLevel = 'SAFE' | 'CAUTION' | 'COLLISION RISK';
-
-export interface TrainState {
+export interface GateSensorHistoryEntry {
   id: string;
-  name: string;
-  code: string;
-  direction: 'WESTBOUND' | 'EASTBOUND';
-  currentPositionKm: number; // along a 50 km track segment
-  speedKmh: number;
-  targetSpeedKmh: number;
-  brakingForceApplied: boolean;
-  locomotiveType: string;
+  gateModuleId: string;
+  pirMotion: boolean;
+  ultrasonicCm: number;
+  servoAngle: number;
+  obstacleDetected: boolean;
+  recordedAt: string;
 }
 
-export interface TrainSimulationState {
-  isRunning: boolean;
-  isPaused: boolean;
-  trackLengthKm: number;
-  trainA: TrainState;
-  trainB: TrainState;
-  separationDistanceKm: number;
-  timeToMeetSec: number;
-  riskLevel: CollisionRiskLevel;
-  cautionThresholdKm: number; // e.g. 15 km
-  dangerThresholdKm: number;  // e.g. 5 km
-  simulationSpeedMultiplier: number;
-}
+export type AlertCategory =
+  | 'HUMAN_DETECTION'
+  | 'ANIMAL_DETECTION'
+  | 'STATIONARY_OBSTACLE'
+  | 'TRAIN_TRACKING'
+  | 'POTENTIAL_CONFLICT'
+  | 'GATE_MOTION'
+  | 'GATE_OBSTACLE'
+  | 'DEVICE_DISCONNECTION'
+  | 'SENSOR_FAILURE';
 
-export interface SystemAlert {
+export type AlertSeverity = 'info' | 'warning' | 'high' | 'critical';
+
+export interface SystemAlertRecord {
   id: string;
-  timestamp: string;
-  sourceModule: 'TRACK_CAMERA' | 'LEVEL_CROSSING' | 'TRAIN_COLLISION' | 'SYSTEM';
-  sourceName: string;
-  title: string;
+  alertId: string;
+  category: AlertCategory;
+  sourceDevice: string;
+  signalId: string | null;
+  severity: AlertSeverity;
   description: string;
-  severity: Severity;
-  status: 'ACTIVE' | 'ACKNOWLEDGED' | 'RESOLVED';
-  acknowledgedBy?: string;
-  acknowledgedAt?: string;
-  resolvedAt?: string;
-  recommendedAction: string;
-}
-
-export interface DetectionEvent {
-  id: string;
   timestamp: string;
-  cameraOrSensorId: string;
-  location: string;
-  category: ObjectCategory | 'MOTION_TRIGGER' | 'PROXIMITY_ALERT';
-  confidence: number;
-  status: TrackZoneStatus | 'RESOLVED' | 'CLEARED';
-  notes: string;
-  snapshotUrl?: string;
-  distanceOrClearance?: string;
+  acknowledged: boolean;
+  acknowledgedBy: string | null;
+  acknowledgedAt: string | null;
+  supportingData: Record<string, unknown> | null;
 }
 
-export interface SystemSettingsConfig {
-  soundAlertsEnabled: boolean;
-  autoAcknowledgeLowSeverity: boolean;
-  simulationTickRateMs: number;
-  cautionDistanceThresholdKm: number;
-  dangerDistanceThresholdKm: number;
-  gateCheckingIntervalSec: number;
-  themeAccent: 'cyan' | 'blue' | 'purple' | 'emerald';
-  highContrastMode: boolean;
+export interface SystemConfiguration {
+  backendBaseUrl: string;
+  wsUrl: string;
+  allowManualSignalRegistration: boolean;
+  stationaryThresholdSec: number;
+  aiConfidenceThreshold: number;
+  gateObstacleThresholdCm: number;
+  audioAlertsEnabled: boolean;
 }

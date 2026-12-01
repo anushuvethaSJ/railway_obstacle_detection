@@ -3,7 +3,7 @@ import React from 'react';
 interface GlassCardProps {
   children: React.ReactNode;
   className?: string;
-  variant?: 'default' | 'glow' | 'danger' | 'warning' | 'subtle';
+  variant?: 'default' | 'danger' | 'warning' | 'subtle';
   onClick?: () => void;
 }
 
@@ -11,28 +11,19 @@ export const GlassCard: React.FC<GlassCardProps> = ({
   children,
   className = '',
   variant = 'default',
-  onClick
+  onClick,
 }) => {
-  const getVariantClass = () => {
-    switch (variant) {
-      case 'glow':
-        return 'glass-panel-glow border-cyan-500/30';
-      case 'danger':
-        return 'glass-panel-danger border-rose-500/40 shadow-glow-red';
-      case 'warning':
-        return 'glass-panel-warning border-amber-500/40 shadow-glow-amber';
-      case 'subtle':
-        return 'glass-panel-subtle border-slate-700/40';
-      case 'default':
-      default:
-        return 'glass-panel border-cyan-500/20';
-    }
-  };
+  const variantStyles = {
+    default: 'bg-[#111827] border-[#233048]',
+    subtle: 'bg-[#0f1624] border-[#1e293b]',
+    warning: 'bg-[#1b1610] border-amber-500/40',
+    danger: 'bg-[#1d1115] border-rose-500/45',
+  }[variant];
 
   return (
     <div
       onClick={onClick}
-      className={`rounded-xl transition-all duration-300 relative overflow-hidden ${getVariantClass()} ${className}`}
+      className={`rounded-xl border transition-colors duration-150 ${variantStyles} ${className}`}
     >
       {children}
     </div>
