@@ -23,3 +23,10 @@ dist-ssr
 *.sln
 *.sw?
 *.tsbuildinfo
+
+# Secrets & local hardware/backend configs
+.env
+.env.local
+backend/.env
+mobile-app/.env
+esp32-firmware/include/config.h
