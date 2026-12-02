@@ -13,16 +13,46 @@ export const SettingsScreen: React.FC = () => {
     calibrationConfirmed,
     setCalibrationConfirmed,
     checkBackend,
+    gateModuleId,
+    setGateModuleId,
+    firebaseUserEmail,
+    firebaseStatus,
+    signInFirebase,
+    signOutFirebase,
   } = useMobile();
 
   const [urlInput, setUrlInput] = useState(backendUrl);
   const [jwtInput, setJwtInput] = useState(operatorJwt);
+  const [gateIdInput, setGateIdInput] = useState(gateModuleId);
+  const [fbEmail, setFbEmail] = useState(firebaseUserEmail || '');
+  const [fbPassword, setFbPassword] = useState('');
 
   const handleSave = async () => {
     await setBackendUrl(urlInput);
     await setOperatorJwt(jwtInput);
+    await setGateModuleId(gateIdInput);
     await checkBackend();
-    Alert.alert('Saved', 'Backend URL and operator token saved securely.');
+    Alert.alert('Saved', 'Backend URL, Gate Module ID, and operator token saved securely.');
+  };
+
+  const handleFirebaseAuth = async () => {
+    if (firebaseUserEmail) {
+      await signOutFirebase();
+      setFbPassword('');
+      Alert.alert('Signed Out', 'Signed out of Firebase Realtime Database.');
+      return;
+    }
+    if (!fbEmail.trim() || !fbPassword) {
+      Alert.alert('Missing Credentials', 'Enter Firebase Email and Password.');
+      return;
+    }
+    const res = await signInFirebase(fbEmail, fbPassword);
+    if (res.ok) {
+      setFbPassword('');
+      Alert.alert('Connected', 'Signed in to Firebase Realtime Database.');
+    } else {
+      Alert.alert('Firebase Sign-In Failed', res.error || 'Authentication error');
+    }
   };
 
   return (
@@ -89,6 +119,58 @@ export const SettingsScreen: React.FC = () => {
       <TouchableOpacity style={styles.saveBtn} onPress={handleSave}>
         <Text style={styles.saveText}>Save Settings</Text>
       </TouchableOpacity>
+
+      <View style={styles.card}>
+        <Text style={styles.label}>
+          Firebase RTDB Telemetry Auth ({firebaseStatus})
+        </Text>
+        <Text style={styles.meta}>
+          {firebaseUserEmail
+            ? `Signed in as ${firebaseUserEmail}`
+            : 'Sign in with your Firebase operator account to stream live ESP32 gate telemetry.'}
+        </Text>
+
+        <View style={styles.field}>
+          <Text style={styles.label}>Gate Module ID</Text>
+          <TextInput
+            style={styles.input}
+            value={gateIdInput}
+            onChangeText={setGateIdInput}
+            autoCapitalize="none"
+            placeholder="ESP32-GATE-01"
+            placeholderTextColor="#64748b"
+          />
+        </View>
+
+        {!firebaseUserEmail && (
+          <>
+            <TextInput
+              style={styles.input}
+              value={fbEmail}
+              onChangeText={setFbEmail}
+              autoCapitalize="none"
+              keyboardType="email-address"
+              placeholder="Firebase Email"
+              placeholderTextColor="#64748b"
+            />
+            <TextInput
+              style={styles.input}
+              value={fbPassword}
+              onChangeText={setFbPassword}
+              autoCapitalize="none"
+              secureTextEntry
+              placeholder="Firebase Password"
+              placeholderTextColor="#64748b"
+            />
+          </>
+        )}
+
+        <TouchableOpacity style={styles.saveBtn} onPress={handleFirebaseAuth}>
+          <Text style={styles.saveText}>
+            {firebaseUserEmail ? 'Sign Out of Firebase' : 'Sign In to Firebase RTDB'}
+          </Text>
+        </TouchableOpacity>
+      </View>
     </ScrollView>
   );
 };

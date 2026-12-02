@@ -1,0 +1,27 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "gate_writers": {
+      "$gateId": {
+        ".read": "auth != null",
+        ".write": false
+      }
+    },
+    "authorized_readers": {
+      "$uid": {
+        ".read": "auth != null && auth.uid == $uid",
+        ".write": false
+      }
+    },
+    "gates": {
+      "$gateId": {
+        ".read": "auth != null && (root.child('authorized_readers').child(auth.uid).val() == true || root.child('gate_writers').child($gateId).val() == auth.uid)",
+        "latest": {
+          ".write": "auth != null && root.child('gate_writers').child($gateId).val() == auth.uid",
+          ".validate": "newData.hasChildren(['gate_status', 'pir_motion', 'distance_cm', 'servo_angle', 'scan_status', 'obstacle_detected', 'buzzer_on', 'red_led_on', 'green_led_on', 'timestamp']) && newData.child('gate_status').isString() && newData.child('pir_motion').isBoolean() && newData.child('distance_cm').isNumber() && newData.child('servo_angle').isNumber() && newData.child('scan_status').isString() && newData.child('obstacle_detected').isBoolean() && newData.child('buzzer_on').isBoolean() && newData.child('red_led_on').isBoolean() && newData.child('green_led_on').isBoolean() && newData.child('timestamp').isString()"
+        }
+      }
+    }
+  }
+}

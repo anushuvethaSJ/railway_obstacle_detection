@@ -6,6 +6,7 @@ const KEYS = {
   OPERATOR_JWT: 'rm_operator_jwt',
   BACKEND_URL: 'rm_backend_url',
   CAMERA_SLOT: 'rm_camera_slot',
+  GATE_MODULE_ID: 'rm_gate_module_id',
 };
 
 export const secureStorage = {

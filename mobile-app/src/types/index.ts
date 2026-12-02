@@ -22,3 +22,23 @@ export interface CameraSessionInfo {
   stream_status: 'STREAMING' | 'CONNECTING' | 'DISCONNECTED' | 'ERROR';
   started_at: string;
 }
+
+export interface FirebaseGateTelemetry {
+  gate_status: string;
+  pir_motion: boolean;
+  distance_cm: number;
+  servo_angle: number;
+  scan_status: string;
+  obstacle_detected: boolean;
+  buzzer_on: boolean;
+  red_led_on: boolean;
+  green_led_on: boolean;
+  timestamp: string;
+}
+
+export type FirebaseConnectionStatus =
+  | 'DISCONNECTED'
+  | 'CONNECTING'
+  | 'CONNECTED'
+  | 'AUTH_REQUIRED'
+  | 'ERROR';

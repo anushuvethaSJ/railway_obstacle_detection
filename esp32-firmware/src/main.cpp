@@ -2,32 +2,25 @@
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
-#include <Preferences.h>
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
 #include <time.h>
 #include "config.h"
 
-#ifndef DEVICE_NAME
-#define DEVICE_NAME "Railway Gate ESP32"
-#endif
-
 struct TelemetrySample {
   String gateStatus;
   bool pirMotion;
-  float ultrasonicCm;
+  float distanceCm;
   int servoAngle;
-  String servoScanStatus;
+  String scanStatus;
   bool obstacleDetected;
-  bool buzzerActive;
-  bool redLedActive;
-  bool greenLedActive;
-  String recordedAt;
+  bool buzzerOn;
+  bool redLedOn;
+  bool greenLedOn;
+  String timestamp;
 };
 
 Servo scanServo;
-Preferences preferences;
-String persistedToken = "";
 TelemetrySample ringBuffer[RING_BUFFER_SIZE];
 int bufHead = 0;
 int bufCount = 0;
@@ -37,71 +30,14 @@ int servoDir = 1;
 unsigned long lastMotionTs = 0;
 unsigned long lastServoStepTs = 0;
 unsigned long lastTelemetryTs = 0;
-unsigned long lastHeartbeatTs = 0;
 unsigned long lastWifiAttemptTs = 0;
-unsigned long lastRegisterAttemptTs = 0;
 
-bool beginHttpRequest(HTTPClient& http, WiFiClientSecure& secureClient, const String& url) {
-  if (url.startsWith("https://")) {
-    secureClient.setInsecure();
-    return http.begin(secureClient, url);
-  }
-  return http.begin(url);
-}
-
-void loadPersistedToken() {
-  preferences.begin("railmonitor", false);
-  persistedToken = preferences.getString("device_token", "");
-  if (persistedToken.length() == 0) {
-    String fallbackToken = String(DEVICE_TOKEN);
-    if (fallbackToken.length() > 0 && fallbackToken != "REPLACE_WITH_REGISTERED_DEVICE_TOKEN") {
-      persistedToken = fallbackToken;
-      preferences.putString("device_token", persistedToken);
-    }
-  }
-}
-
-bool ensureDeviceRegistered() {
-  if (persistedToken.length() > 0) return true;
-  if (WiFi.status() != WL_CONNECTED) return false;
-
-  unsigned long now = millis();
-  if (now - lastRegisterAttemptTs < 10000) return false;
-  lastRegisterAttemptTs = now;
-
-  WiFiClientSecure secureClient;
-  HTTPClient http;
-  String url = String(BACKEND_BASE_URL) + "/api/devices/register";
-  if (!beginHttpRequest(http, secureClient, url)) return false;
-
-  http.setTimeout(5000);
-  http.addHeader("Content-Type", "application/json");
-
-  JsonDocument reqDoc;
-  reqDoc["device_uid"] = DEVICE_UID;
-  reqDoc["device_name"] = DEVICE_NAME;
-  reqDoc["device_type"] = "ESP32_GATE";
-  reqDoc["platform"] = "ESP32";
-  reqDoc["app_version"] = "1.0.0";
-
-  String body;
-  serializeJson(reqDoc, body);
-  int code = http.POST(body);
-  if (code >= 200 && code < 300) {
-    String resp = http.getString();
-    JsonDocument respDoc;
-    if (deserializeJson(respDoc, resp) == DeserializationError::Ok) {
-      const char* tok = respDoc["device_token"];
-      if (tok && strlen(tok) > 0) {
-        persistedToken = String(tok);
-        preferences.putString("device_token", persistedToken);
-        Serial.println("ESP32 registered and token saved to NVS.");
-      }
-    }
-  }
-  http.end();
-  return persistedToken.length() > 0;
-}
+// Firebase Auth state (kept in RAM, refreshed automatically before expiry)
+String firebaseIdToken = "";
+String firebaseRefreshToken = "";
+unsigned long firebaseTokenAcquiredMs = 0;
+unsigned long firebaseTokenExpiresInMs = 3300000UL; // ~55 min default
+unsigned long lastAuthAttemptTs = 0;
 
 String getIsoTimestamp() {
   struct tm timeinfo;
@@ -137,64 +73,159 @@ void pushToRingBuffer(const TelemetrySample& sample) {
   ringBuffer[idx] = sample;
 }
 
-bool postTelemetrySample(const TelemetrySample& sample) {
-  if (WiFi.status() != WL_CONNECTED) return false;
-  if (!ensureDeviceRegistered()) return false;
-
-  WiFiClientSecure secureClient;
+bool signInFirebaseEmailPassword() {
+  WiFiClientSecure client;
+  client.setInsecure();
   HTTPClient http;
-  String url = String(BACKEND_BASE_URL) + "/api/gate/telemetry";
-  if (!beginHttpRequest(http, secureClient, url)) return false;
+
+  String url = String("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=") + FIREBASE_API_KEY;
+  if (!http.begin(client, url)) return false;
+
+  http.setTimeout(3500);
+  http.addHeader("Content-Type", "application/json");
+
+  JsonDocument reqDoc;
+  reqDoc["email"] = FIREBASE_AUTH_EMAIL;
+  reqDoc["password"] = FIREBASE_AUTH_PASSWORD;
+  reqDoc["returnSecureToken"] = true;
+
+  String body;
+  serializeJson(reqDoc, body);
+  int code = http.POST(body);
+
+  bool ok = false;
+  if (code >= 200 && code < 300) {
+    JsonDocument respDoc;
+    if (deserializeJson(respDoc, http.getString()) == DeserializationError::Ok) {
+      const char* idTok = respDoc["idToken"];
+      const char* refTok = respDoc["refreshToken"];
+      const char* expStr = respDoc["expiresIn"];
+      if (idTok && strlen(idTok) > 0) {
+        firebaseIdToken = String(idTok);
+        firebaseRefreshToken = refTok ? String(refTok) : "";
+        unsigned long expSec = expStr ? strtoul(expStr, nullptr, 10) : 3600UL;
+        // Refresh 5 minutes early
+        firebaseTokenExpiresInMs = (expSec > 300UL ? (expSec - 300UL) : expSec) * 1000UL;
+        firebaseTokenAcquiredMs = millis();
+        ok = true;
+        Serial.println("Firebase Auth sign-in succeeded.");
+      }
+    }
+  } else {
+    Serial.printf("Firebase Auth sign-in failed (HTTP %d)\n", code);
+  }
+  http.end();
+  return ok;
+}
+
+bool refreshFirebaseToken() {
+  if (firebaseRefreshToken.length() == 0) {
+    return signInFirebaseEmailPassword();
+  }
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+
+  String url = String("https://securetoken.googleapis.com/v1/token?key=") + FIREBASE_API_KEY;
+  if (!http.begin(client, url)) return false;
+
+  http.setTimeout(3500);
+  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+
+  String body = String("grant_type=refresh_token&refresh_token=") + firebaseRefreshToken;
+  int code = http.POST(body);
+
+  bool ok = false;
+  if (code >= 200 && code < 300) {
+    JsonDocument respDoc;
+    if (deserializeJson(respDoc, http.getString()) == DeserializationError::Ok) {
+      const char* idTok = respDoc["id_token"];
+      const char* refTok = respDoc["refresh_token"];
+      const char* expStr = respDoc["expires_in"];
+      if (idTok && strlen(idTok) > 0) {
+        firebaseIdToken = String(idTok);
+        if (refTok && strlen(refTok) > 0) {
+          firebaseRefreshToken = String(refTok);
+        }
+        unsigned long expSec = expStr ? strtoul(expStr, nullptr, 10) : 3600UL;
+        firebaseTokenExpiresInMs = (expSec > 300UL ? (expSec - 300UL) : expSec) * 1000UL;
+        firebaseTokenAcquiredMs = millis();
+        ok = true;
+      }
+    }
+  } else {
+    firebaseIdToken = "";
+    firebaseRefreshToken = "";
+  }
+  http.end();
+  return ok;
+}
+
+bool ensureFirebaseAuthenticated() {
+  if (WiFi.status() != WL_CONNECTED) return false;
+
+  unsigned long now = millis();
+  if (firebaseIdToken.length() > 0 && (now - firebaseTokenAcquiredMs < firebaseTokenExpiresInMs)) {
+    return true;
+  }
+
+  if (now - lastAuthAttemptTs < 10000) return false;
+  lastAuthAttemptTs = now;
+
+  if (firebaseRefreshToken.length() > 0) {
+    if (refreshFirebaseToken()) return true;
+  }
+  return signInFirebaseEmailPassword();
+}
+
+bool postTelemetrySampleToFirebase(const TelemetrySample& sample) {
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (!ensureFirebaseAuthenticated()) return false;
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+
+  String url = String(FIREBASE_DATABASE_URL) + "/gates/" + GATE_MODULE_ID + "/latest.json?auth=" + firebaseIdToken;
+  if (!http.begin(client, url)) return false;
 
   http.setTimeout(3000);
   http.addHeader("Content-Type", "application/json");
-  http.addHeader("X-Device-Uid", DEVICE_UID);
-  http.addHeader("X-Device-Token", persistedToken);
 
   JsonDocument doc;
-  doc["gate_module_id"] = GATE_MODULE_ID;
   doc["gate_status"] = sample.gateStatus;
   doc["pir_motion"] = sample.pirMotion;
-  doc["ultrasonic_cm"] = sample.ultrasonicCm;
+  doc["distance_cm"] = sample.distanceCm;
   doc["servo_angle"] = sample.servoAngle;
-  doc["servo_scan_status"] = sample.servoScanStatus;
+  doc["scan_status"] = sample.scanStatus;
   doc["obstacle_detected"] = sample.obstacleDetected;
-  doc["buzzer_active"] = sample.buzzerActive;
-  doc["red_led_active"] = sample.redLedActive;
-  doc["green_led_active"] = sample.greenLedActive;
-  doc["recorded_at"] = sample.recordedAt;
+  doc["buzzer_on"] = sample.buzzerOn;
+  doc["red_led_on"] = sample.redLedOn;
+  doc["green_led_on"] = sample.greenLedOn;
+  doc["timestamp"] = sample.timestamp;
 
   String body;
   serializeJson(doc, body);
-  int code = http.POST(body);
+  int code = http.PUT(body);
   http.end();
+
+  if (code == 401 || code == 403) {
+    // Force token refresh on next attempt
+    firebaseIdToken = "";
+    return false;
+  }
   return (code >= 200 && code < 300);
 }
 
 void flushRingBuffer() {
   while (bufCount > 0 && WiFi.status() == WL_CONNECTED) {
-    if (!postTelemetrySample(ringBuffer[bufHead])) {
-      break; // Stop flushing if network fails again
+    if (!postTelemetrySampleToFirebase(ringBuffer[bufHead])) {
+      break; // Stop flushing if network/auth fails
     }
     bufHead = (bufHead + 1) % RING_BUFFER_SIZE;
     bufCount--;
   }
-}
-
-void sendHeartbeat() {
-  if (WiFi.status() != WL_CONNECTED) return;
-  if (!ensureDeviceRegistered()) return;
-
-  WiFiClientSecure secureClient;
-  HTTPClient http;
-  String url = String(BACKEND_BASE_URL) + "/api/devices/heartbeat";
-  if (!beginHttpRequest(http, secureClient, url)) return;
-
-  http.setTimeout(2500);
-  http.addHeader("X-Device-Uid", DEVICE_UID);
-  http.addHeader("X-Device-Token", persistedToken);
-  http.POST("");
-  http.end();
 }
 
 void ensureWifiConnected() {
@@ -224,9 +255,7 @@ void setup() {
   scanServo.attach(PIN_SERVO);
   scanServo.write(90);
 
-  loadPersistedToken();
-
-  // Non-blocking Wi-Fi startup (local detection works immediately even if Wi-Fi is down)
+  // Non-blocking Wi-Fi startup (local safety works immediately even if Wi-Fi is down)
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
@@ -265,7 +294,7 @@ void loop() {
   float distanceCm = measureUltrasonicCm();
   bool obstacleDetected = scanningActive && (distanceCm > 2.0f && distanceCm <= OBSTACLE_THRESHOLD_CM);
 
-  // 4. Local safety indicators (work 100% offline without Wi-Fi/internet)
+  // 4. Local safety indicators (work 100% offline without Wi-Fi/Firebase)
   bool buzzerOn = obstacleDetected;
   bool redLedOn = obstacleDetected;
   bool greenLedOn = !obstacleDetected;
@@ -274,7 +303,7 @@ void loop() {
   digitalWrite(PIN_LED_RED, redLedOn ? HIGH : LOW);
   digitalWrite(PIN_LED_GREEN, greenLedOn ? HIGH : LOW);
 
-  // 5. Wireless Wi-Fi synchronization + ring-buffer recovery
+  // 5. Wireless Wi-Fi synchronization + Firebase RTDB upload + ring-buffer recovery
   ensureWifiConnected();
 
   if (now - lastTelemetryTs >= TELEMETRY_INTERVAL_MS) {
@@ -293,13 +322,8 @@ void loop() {
     };
 
     flushRingBuffer();
-    if (!postTelemetrySample(sample)) {
+    if (!postTelemetrySampleToFirebase(sample)) {
       pushToRingBuffer(sample);
     }
-  }
-
-  if (now - lastHeartbeatTs >= HEARTBEAT_INTERVAL_MS) {
-    lastHeartbeatTs = now;
-    sendHeartbeat();
   }
 }

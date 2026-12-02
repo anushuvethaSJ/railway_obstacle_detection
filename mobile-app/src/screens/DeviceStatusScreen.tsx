@@ -13,6 +13,10 @@ export const DeviceStatusScreen: React.FC = () => {
     activeSession,
     lastHeartbeat,
     registerDevice,
+    gateModuleId,
+    firebaseStatus,
+    firebaseError,
+    gateTelemetry,
   } = useMobile();
 
   return (
@@ -48,6 +52,52 @@ export const DeviceStatusScreen: React.FC = () => {
           {isRegistered ? 'Re-Register Device & Refresh Token' : 'Register Device with Backend'}
         </Text>
       </TouchableOpacity>
+
+      <Text style={styles.title}>Live Gate Telemetry (Firebase RTDB)</Text>
+      <View style={styles.card}>
+        <Row label="Gate Module" value={gateModuleId} />
+        <Row label="Firebase Status" value={firebaseStatus} />
+        {firebaseError ? <Text style={styles.errorText}>{firebaseError}</Text> : null}
+        <Row label="Gate Status" value={gateTelemetry ? gateTelemetry.gate_status : 'WAITING'} />
+        <Row
+          label="PIR Motion"
+          value={gateTelemetry ? (gateTelemetry.pir_motion ? 'DETECTED' : 'CLEAR') : 'WAITING'}
+        />
+        <Row
+          label="Ultrasonic Distance"
+          value={gateTelemetry ? `${gateTelemetry.distance_cm.toFixed(1)} cm` : 'WAITING'}
+        />
+        <Row
+          label="Servo Angle"
+          value={
+            gateTelemetry
+              ? `${gateTelemetry.servo_angle}° (${gateTelemetry.scan_status})`
+              : 'WAITING'
+          }
+        />
+        <Row
+          label="Obstacle Detected"
+          value={
+            gateTelemetry ? (gateTelemetry.obstacle_detected ? 'OBSTACLE' : 'CLEAR') : 'WAITING'
+          }
+        />
+        <Row
+          label="Buzzer / LEDs"
+          value={
+            gateTelemetry
+              ? `Buzzer:${gateTelemetry.buzzer_on ? 'ON' : 'OFF'} | R:${gateTelemetry.red_led_on ? 'ON' : 'OFF'} | G:${gateTelemetry.green_led_on ? 'ON' : 'OFF'}`
+              : 'WAITING'
+          }
+        />
+        <Row
+          label="Last Update"
+          value={
+            gateTelemetry?.timestamp
+              ? new Date(gateTelemetry.timestamp).toLocaleTimeString()
+              : 'NO TELEMETRY'
+          }
+        />
+      </View>
     </ScrollView>
   );
 };
@@ -81,4 +131,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   btnText: { color: '#ffffff', fontWeight: '600', fontSize: 13 },
+  errorText: { fontSize: 12, color: '#f87171' },
 });

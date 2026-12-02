@@ -2,13 +2,28 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 import * as Device from 'expo-device';
 import * as Application from 'expo-application';
 import { Platform } from 'react-native';
-import { CameraSlot, CameraSessionInfo, MonitoringDirection, SignalItem } from '../types';
+import {
+  CameraSlot,
+  CameraSessionInfo,
+  FirebaseConnectionStatus,
+  FirebaseGateTelemetry,
+  MonitoringDirection,
+  SignalItem,
+} from '../types';
 import { mobileApi } from '../services/api';
 import { secureStorage } from '../services/storage';
 import { MobileWebRtcPublisher } from '../services/webrtc';
+import {
+  observeFirebaseAuth,
+  signInFirebase as firebaseSignIn,
+  signOutFirebase as firebaseSignOut,
+  subscribeToGateTelemetry,
+} from '../services/firebase';
 
 const DEFAULT_BACKEND_URL =
   process.env.EXPO_PUBLIC_API_BASE_URL || 'https://railway-obstacle-detection.onrender.com';
+const DEFAULT_GATE_MODULE_ID =
+  process.env.EXPO_PUBLIC_GATE_MODULE_ID || 'ESP32-GATE-01';
 
 interface MobileContextType {
   backendUrl: string;
@@ -48,6 +63,15 @@ interface MobileContextType {
   activeSession: CameraSessionInfo | null;
   startMonitoring: () => Promise<{ ok: boolean; error?: string }>;
   stopMonitoring: () => Promise<{ ok: boolean; error?: string }>;
+
+  gateModuleId: string;
+  setGateModuleId: (id: string) => Promise<void>;
+  firebaseUserEmail: string | null;
+  firebaseStatus: FirebaseConnectionStatus;
+  firebaseError: string | null;
+  gateTelemetry: FirebaseGateTelemetry | null;
+  signInFirebase: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  signOutFirebase: () => Promise<void>;
 }
 
 const MobileContext = createContext<MobileContextType | undefined>(undefined);
@@ -69,6 +93,12 @@ export const MobileProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [activeSession, setActiveSession] = useState<CameraSessionInfo | null>(null);
   const publisherRef = React.useRef<MobileWebRtcPublisher | null>(null);
 
+  const [gateModuleId, setGateModuleIdState] = useState(DEFAULT_GATE_MODULE_ID);
+  const [firebaseUserEmail, setFirebaseUserEmail] = useState<string | null>(null);
+  const [firebaseStatus, setFirebaseStatus] = useState<FirebaseConnectionStatus>('AUTH_REQUIRED');
+  const [firebaseError, setFirebaseError] = useState<string | null>(null);
+  const [gateTelemetry, setGateTelemetry] = useState<FirebaseGateTelemetry | null>(null);
+
   const deviceName = `${Device.manufacturer || 'Android'} ${Device.modelName || 'Phone'}`;
   const platformInfo = `${Platform.OS.toUpperCase()} ${Device.osVersion || ''}`.trim();
   const appVersion = Application.nativeApplicationVersion || '1.0.0';
@@ -88,6 +118,11 @@ export const MobileProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const savedSlot = await secureStorage.getItem(secureStorage.KEYS.CAMERA_SLOT);
       if (savedSlot === 'CAMERA_A' || savedSlot === 'CAMERA_B') {
         setCameraSlotState(savedSlot);
+      }
+
+      const savedGateId = await secureStorage.getItem(secureStorage.KEYS.GATE_MODULE_ID);
+      if (savedGateId) {
+        setGateModuleIdState(savedGateId);
       }
 
       let uid = await secureStorage.getItem(secureStorage.KEYS.DEVICE_UID);
@@ -270,6 +305,53 @@ export const MobileProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return { ok: true };
   };
 
+  useEffect(() => {
+    const unsubAuth = observeFirebaseAuth((user) => {
+      setFirebaseUserEmail(user?.email || null);
+      if (!user) {
+        setFirebaseStatus('AUTH_REQUIRED');
+        setGateTelemetry(null);
+      }
+    });
+    return () => unsubAuth();
+  }, []);
+
+  useEffect(() => {
+    if (!firebaseUserEmail) {
+      setFirebaseStatus('AUTH_REQUIRED');
+      return;
+    }
+    const unsubGate = subscribeToGateTelemetry(
+      gateModuleId,
+      (data) => setGateTelemetry(data),
+      (st) => setFirebaseStatus(st),
+      (err) => setFirebaseError(err)
+    );
+    return () => unsubGate();
+  }, [firebaseUserEmail, gateModuleId]);
+
+  const setGateModuleId = async (id: string) => {
+    const clean = id.trim() || DEFAULT_GATE_MODULE_ID;
+    setGateModuleIdState(clean);
+    await secureStorage.setItem(secureStorage.KEYS.GATE_MODULE_ID, clean);
+  };
+
+  const signInFirebase = async (email: string, password: string) => {
+    const res = await firebaseSignIn(email, password);
+    if (!res.ok) {
+      setFirebaseError(res.error || 'Firebase sign-in failed');
+      return { ok: false, error: res.error };
+    }
+    setFirebaseError(null);
+    return { ok: true };
+  };
+
+  const signOutFirebase = async () => {
+    await firebaseSignOut();
+    setGateTelemetry(null);
+    setFirebaseStatus('AUTH_REQUIRED');
+  };
+
   return (
     <MobileContext.Provider
       value={{
@@ -300,6 +382,14 @@ export const MobileProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         activeSession,
         startMonitoring,
         stopMonitoring,
+        gateModuleId,
+        setGateModuleId,
+        firebaseUserEmail,
+        firebaseStatus,
+        firebaseError,
+        gateTelemetry,
+        signInFirebase,
+        signOutFirebase,
       }}
     >
       {children}
