@@ -25,6 +25,7 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
   const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>('');
   const [activeDeviceLabel, setActiveDeviceLabel] = useState<string>('Not connected');
+  const [videoResolution, setVideoResolution] = useState<string | null>(null);
 
   const [mjpegUrlInput, setMjpegUrlInput] = useState<string>('http://127.0.0.1:4747/video');
   const [activeMjpegUrl, setActiveMjpegUrl] = useState<string | null>(null);
@@ -37,6 +38,7 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    setVideoResolution(null);
   }, []);
 
   const refreshDevices = useCallback(async () => {
@@ -48,9 +50,12 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
       const devices = await navigator.mediaDevices.enumerateDevices();
       const cams = devices.filter((d) => d.kind === 'videoinput');
       setVideoDevices(cams);
-      const droidcam = cams.find((d) => /droidcam/i.test(d.label));
-      if (droidcam) {
-        setSelectedDeviceId(droidcam.deviceId);
+      const preferredDroidCam =
+        cams.find((d) => /droidcam.*source\s*2/i.test(d.label)) ||
+        cams.find((d) => /droidcam\s*video/i.test(d.label)) ||
+        cams.find((d) => /droidcam/i.test(d.label));
+      if (!selectedDeviceId && preferredDroidCam) {
+        setSelectedDeviceId(preferredDroidCam.deviceId);
       } else if (!selectedDeviceId && cams.length > 0) {
         setSelectedDeviceId(cams[0].deviceId);
       }
@@ -68,6 +73,31 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
     };
   }, [refreshDevices, stopStream]);
 
+  const isSolidGreenFrame = (videoEl: HTMLVideoElement): boolean => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 16;
+      canvas.height = 16;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return false;
+      ctx.drawImage(videoEl, 0, 0, 16, 16);
+      const data = ctx.getImageData(0, 0, 16, 16).data;
+      let greenCount = 0;
+      const total = data.length / 4;
+      for (let i = 0; i < data.length; i += 4) {
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+        if (g > 180 && r < 40 && b < 40) {
+          greenCount += 1;
+        }
+      }
+      return greenCount === total;
+    } catch {
+      return false;
+    }
+  };
+
   const connectUsbWebcam = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatus('ERROR');
@@ -83,9 +113,7 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
     try {
       const constraints: MediaStreamConstraints = {
         audio: false,
-        video: selectedDeviceId
-          ? { deviceId: { exact: selectedDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
-          : { width: { ideal: 1280 }, height: { ideal: 720 } },
+        video: selectedDeviceId ? { deviceId: { exact: selectedDeviceId } } : true,
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -101,8 +129,59 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
         };
       }
 
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+      const videoEl = videoRef.current;
+      if (!videoEl) {
+        throw new Error('Video element unavailable.');
+      }
+
+      videoEl.srcObject = stream;
+
+      await new Promise<void>((resolve, reject) => {
+        const timeoutId = window.setTimeout(() => {
+          cleanup();
+          reject(new Error('Timed out waiting for video dimensions from DroidCam.'));
+        }, 5000);
+
+        const onReady = () => {
+          if (videoEl.videoWidth > 0 && videoEl.videoHeight > 0) {
+            cleanup();
+            resolve();
+          }
+        };
+
+        const onError = () => {
+          cleanup();
+          reject(new Error('Video playback failed for the selected camera device.'));
+        };
+
+        const cleanup = () => {
+          window.clearTimeout(timeoutId);
+          videoEl.removeEventListener('loadedmetadata', onReady);
+          videoEl.removeEventListener('playing', onReady);
+          videoEl.removeEventListener('error', onError);
+        };
+
+        videoEl.addEventListener('loadedmetadata', onReady);
+        videoEl.addEventListener('playing', onReady);
+        videoEl.addEventListener('error', onError);
+
+        videoEl.play().catch((playErr) => {
+          cleanup();
+          reject(playErr instanceof Error ? playErr : new Error('Browser blocked video playback.'));
+        });
+      });
+
+      setVideoResolution(`${videoEl.videoWidth}x${videoEl.videoHeight}`);
+
+      // Give the DirectShow virtual driver a moment to deliver the first real frame
+      await new Promise((r) => window.setTimeout(r, 250));
+      if (isSolidGreenFrame(videoEl)) {
+        stopStream();
+        setStatus('ERROR');
+        setErrorMsg(
+          'Selected DroidCam virtual camera is outputting a solid green frame. Start the USB feed in DroidCam Windows Client or switch between DroidCam Source 2 and DroidCam Source 3.'
+        );
+        return;
       }
 
       await refreshDevices();
@@ -175,6 +254,7 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
             <div className="text-[11px] font-mono text-slate-400 mt-0.5">
               Transport: {transport === 'USB_WEBCAM' ? 'USB Virtual Webcam' : 'HTTP MJPEG'} •{' '}
               Source: {activeDeviceLabel}
+              {videoResolution ? ` • ${videoResolution}` : ''}
             </div>
           </div>
         </div>
@@ -295,7 +375,9 @@ export const DroidCamPanel: React.FC<DroidCamPanelProps> = ({
             autoPlay
             playsInline
             muted
-            className={`w-full h-full object-contain ${status === 'LIVE' ? 'block' : 'hidden'}`}
+            className={`w-full h-full object-contain ${
+              status === 'LIVE' ? 'opacity-100' : 'opacity-0 absolute inset-0 pointer-events-none'
+            }`}
           />
         ) : (
           activeMjpegUrl && (
