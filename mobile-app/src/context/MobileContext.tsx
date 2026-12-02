@@ -106,31 +106,35 @@ export const MobileProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Load persisted settings and tokens securely
   useEffect(() => {
     (async () => {
-      const savedUrl = await secureStorage.getItem(secureStorage.KEYS.BACKEND_URL);
-      if (savedUrl) setBackendUrlState(savedUrl);
+      try {
+        const savedUrl = await secureStorage.getItem(secureStorage.KEYS.BACKEND_URL);
+        if (savedUrl) setBackendUrlState(savedUrl);
 
-      const savedToken = await secureStorage.getItem(secureStorage.KEYS.DEVICE_TOKEN);
-      if (savedToken) setDeviceToken(savedToken);
+        const savedToken = await secureStorage.getItem(secureStorage.KEYS.DEVICE_TOKEN);
+        if (savedToken) setDeviceToken(savedToken);
 
-      const savedJwt = await secureStorage.getItem(secureStorage.KEYS.OPERATOR_JWT);
-      if (savedJwt) setOperatorJwtState(savedJwt);
+        const savedJwt = await secureStorage.getItem(secureStorage.KEYS.OPERATOR_JWT);
+        if (savedJwt) setOperatorJwtState(savedJwt);
 
-      const savedSlot = await secureStorage.getItem(secureStorage.KEYS.CAMERA_SLOT);
-      if (savedSlot === 'CAMERA_A' || savedSlot === 'CAMERA_B') {
-        setCameraSlotState(savedSlot);
+        const savedSlot = await secureStorage.getItem(secureStorage.KEYS.CAMERA_SLOT);
+        if (savedSlot === 'CAMERA_A' || savedSlot === 'CAMERA_B') {
+          setCameraSlotState(savedSlot);
+        }
+
+        const savedGateId = await secureStorage.getItem(secureStorage.KEYS.GATE_MODULE_ID);
+        if (savedGateId) {
+          setGateModuleIdState(savedGateId);
+        }
+
+        let uid = await secureStorage.getItem(secureStorage.KEYS.DEVICE_UID);
+        if (!uid) {
+          uid = `RM-${(Device.modelId || Device.modelName || 'ANDROID').replace(/\s+/g, '-').toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+          await secureStorage.setItem(secureStorage.KEYS.DEVICE_UID, uid);
+        }
+        setDeviceUid(uid);
+      } catch {
+        // Keep in-memory defaults if secure storage is unavailable
       }
-
-      const savedGateId = await secureStorage.getItem(secureStorage.KEYS.GATE_MODULE_ID);
-      if (savedGateId) {
-        setGateModuleIdState(savedGateId);
-      }
-
-      let uid = await secureStorage.getItem(secureStorage.KEYS.DEVICE_UID);
-      if (!uid) {
-        uid = `RM-${(Device.modelId || Device.modelName || 'ANDROID').replace(/\s+/g, '-').toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        await secureStorage.setItem(secureStorage.KEYS.DEVICE_UID, uid);
-      }
-      setDeviceUid(uid);
     })();
   }, []);
 

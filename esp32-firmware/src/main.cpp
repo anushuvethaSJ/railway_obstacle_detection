@@ -7,6 +7,10 @@
 #include <time.h>
 #include "config.h"
 
+#define HEARTBEAT_LOG_INTERVAL_MS 10000UL
+#define WIFI_RETRY_INTERVAL_MS 10000UL
+#define AUTH_RETRY_INTERVAL_MS 10000UL
+
 struct TelemetrySample {
   String gateStatus;
   bool pirMotion;
@@ -30,9 +34,11 @@ int servoDir = 1;
 unsigned long lastMotionTs = 0;
 unsigned long lastServoStepTs = 0;
 unsigned long lastTelemetryTs = 0;
+unsigned long lastHeartbeatLogTs = 0;
 unsigned long lastWifiAttemptTs = 0;
+bool wasWifiConnected = false;
 
-// Firebase Auth state (kept in RAM, refreshed automatically before expiry)
+// Firebase Auth state (kept in RAM, refreshed automatically before expiry; never logged)
 String firebaseIdToken = "";
 String firebaseRefreshToken = "";
 unsigned long firebaseTokenAcquiredMs = 0;
@@ -47,6 +53,10 @@ String getIsoTimestamp() {
     return String(buf);
   }
   return String("1970-01-01T00:00:00Z");
+}
+
+void logLine(const char* tag, const String& msg) {
+  Serial.printf("[%lu ms | %s] [%s] %s\n", millis(), getIsoTimestamp().c_str(), tag, msg.c_str());
 }
 
 float measureUltrasonicCm() {
@@ -76,11 +86,16 @@ void pushToRingBuffer(const TelemetrySample& sample) {
 bool signInFirebaseEmailPassword() {
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(5);
+
   HTTPClient http;
-
   String url = String("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=") + FIREBASE_API_KEY;
-  if (!http.begin(client, url)) return false;
+  if (!http.begin(client, url)) {
+    logLine("AUTH", "Failed to initialize HTTPS client for sign-in.");
+    return false;
+  }
 
+  http.setConnectTimeout(3500);
   http.setTimeout(3500);
   http.addHeader("Content-Type", "application/json");
 
@@ -91,6 +106,8 @@ bool signInFirebaseEmailPassword() {
 
   String body;
   serializeJson(reqDoc, body);
+
+  logLine("AUTH", "Signing in to Firebase Auth...");
   int code = http.POST(body);
 
   bool ok = false;
@@ -104,15 +121,18 @@ bool signInFirebaseEmailPassword() {
         firebaseIdToken = String(idTok);
         firebaseRefreshToken = refTok ? String(refTok) : "";
         unsigned long expSec = expStr ? strtoul(expStr, nullptr, 10) : 3600UL;
-        // Refresh 5 minutes early
         firebaseTokenExpiresInMs = (expSec > 300UL ? (expSec - 300UL) : expSec) * 1000UL;
         firebaseTokenAcquiredMs = millis();
         ok = true;
-        Serial.println("Firebase Auth sign-in succeeded.");
+        logLine("AUTH", "Firebase Auth sign-in succeeded (expiresIn=" + String(expSec) + "s).");
+      } else {
+        logLine("AUTH", "Firebase Auth response missing token.");
       }
+    } else {
+      logLine("AUTH", "Failed to parse Firebase Auth JSON response.");
     }
   } else {
-    Serial.printf("Firebase Auth sign-in failed (HTTP %d)\n", code);
+    logLine("AUTH", "Firebase Auth sign-in failed: HTTP " + String(code) + " (" + http.errorToString(code) + ")");
   }
   http.end();
   return ok;
@@ -125,15 +145,21 @@ bool refreshFirebaseToken() {
 
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(5);
+
   HTTPClient http;
-
   String url = String("https://securetoken.googleapis.com/v1/token?key=") + FIREBASE_API_KEY;
-  if (!http.begin(client, url)) return false;
+  if (!http.begin(client, url)) {
+    logLine("AUTH", "Failed to initialize HTTPS client for token refresh.");
+    return false;
+  }
 
+  http.setConnectTimeout(3500);
   http.setTimeout(3500);
   http.addHeader("Content-Type", "application/x-www-form-urlencoded");
 
   String body = String("grant_type=refresh_token&refresh_token=") + firebaseRefreshToken;
+  logLine("AUTH", "Refreshing Firebase ID token...");
   int code = http.POST(body);
 
   bool ok = false;
@@ -152,9 +178,11 @@ bool refreshFirebaseToken() {
         firebaseTokenExpiresInMs = (expSec > 300UL ? (expSec - 300UL) : expSec) * 1000UL;
         firebaseTokenAcquiredMs = millis();
         ok = true;
+        logLine("AUTH", "Firebase token refresh succeeded.");
       }
     }
   } else {
+    logLine("AUTH", "Firebase token refresh failed: HTTP " + String(code) + " (" + http.errorToString(code) + ")");
     firebaseIdToken = "";
     firebaseRefreshToken = "";
   }
@@ -170,7 +198,7 @@ bool ensureFirebaseAuthenticated() {
     return true;
   }
 
-  if (now - lastAuthAttemptTs < 10000) return false;
+  if (now - lastAuthAttemptTs < AUTH_RETRY_INTERVAL_MS) return false;
   lastAuthAttemptTs = now;
 
   if (firebaseRefreshToken.length() > 0) {
@@ -185,11 +213,16 @@ bool postTelemetrySampleToFirebase(const TelemetrySample& sample) {
 
   WiFiClientSecure client;
   client.setInsecure();
+  client.setHandshakeTimeout(5);
+
   HTTPClient http;
-
   String url = String(FIREBASE_DATABASE_URL) + "/gates/" + GATE_MODULE_ID + "/latest.json?auth=" + firebaseIdToken;
-  if (!http.begin(client, url)) return false;
+  if (!http.begin(client, url)) {
+    logLine("RTDB", "Failed to initialize HTTPS client for RTDB write.");
+    return false;
+  }
 
+  http.setConnectTimeout(3000);
   http.setTimeout(3000);
   http.addHeader("Content-Type", "application/json");
 
@@ -207,38 +240,62 @@ bool postTelemetrySampleToFirebase(const TelemetrySample& sample) {
 
   String body;
   serializeJson(doc, body);
+
+  logLine("RTDB", "PUT /gates/" + String(GATE_MODULE_ID) + "/latest.json ...");
   int code = http.PUT(body);
+  if (code >= 200 && code < 300) {
+    logLine("RTDB", "Write OK (HTTP " + String(code) + ")");
+  } else {
+    logLine("RTDB", "Write FAILED: HTTP " + String(code) + " (" + http.errorToString(code) + ")");
+  }
   http.end();
 
   if (code == 401 || code == 403) {
-    // Force token refresh on next attempt
     firebaseIdToken = "";
     return false;
   }
   return (code >= 200 && code < 300);
 }
 
-void flushRingBuffer() {
-  while (bufCount > 0 && WiFi.status() == WL_CONNECTED) {
-    if (!postTelemetrySampleToFirebase(ringBuffer[bufHead])) {
-      break; // Stop flushing if network/auth fails
+void flushOneBufferedSample() {
+  // Flush at most 1 sample per telemetry tick so the sensor/servo loop never stalls
+  if (bufCount > 0 && WiFi.status() == WL_CONNECTED) {
+    if (postTelemetrySampleToFirebase(ringBuffer[bufHead])) {
+      bufHead = (bufHead + 1) % RING_BUFFER_SIZE;
+      bufCount--;
+      logLine("BUFFER", "Flushed buffered sample; remaining=" + String(bufCount));
     }
-    bufHead = (bufHead + 1) % RING_BUFFER_SIZE;
-    bufCount--;
   }
 }
 
 void ensureWifiConnected() {
-  if (WiFi.status() == WL_CONNECTED) return;
+  bool connected = (WiFi.status() == WL_CONNECTED);
+  if (connected) {
+    if (!wasWifiConnected) {
+      wasWifiConnected = true;
+      logLine("WIFI", "Connected! IP=" + WiFi.localIP().toString() + " RSSI=" + String(WiFi.RSSI()) + " dBm");
+    }
+    return;
+  }
+
+  if (wasWifiConnected) {
+    wasWifiConnected = false;
+    logLine("WIFI", "Disconnected from Wi-Fi.");
+  }
+
   unsigned long now = millis();
-  if (now - lastWifiAttemptTs < 10000) return;
+  if (now - lastWifiAttemptTs < WIFI_RETRY_INTERVAL_MS) return;
   lastWifiAttemptTs = now;
+  logLine("WIFI", "Reconnecting to Wi-Fi SSID: " + String(WIFI_SSID));
   WiFi.disconnect();
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
 
 void setup() {
   Serial.begin(115200);
+  delay(250);
+  Serial.println();
+  logLine("BOOT", "Railway Monitor ESP32 starting (Gate=" + String(GATE_MODULE_ID) + ")...");
 
   pinMode(PIN_PIR, INPUT);
   pinMode(PIN_TRIG, OUTPUT);
@@ -254,11 +311,16 @@ void setup() {
 
   scanServo.attach(PIN_SERVO);
   scanServo.write(90);
+  logLine("BOOT", "GPIO pins and servo initialized.");
 
   // Non-blocking Wi-Fi startup (local safety works immediately even if Wi-Fi is down)
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  lastWifiAttemptTs = millis();
+  logLine("WIFI", "Connecting to Wi-Fi SSID: " + String(WIFI_SSID));
+
   configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+  logLine("BOOT", "NTP time sync requested.");
 }
 
 void loop() {
@@ -303,7 +365,7 @@ void loop() {
   digitalWrite(PIN_LED_RED, redLedOn ? HIGH : LOW);
   digitalWrite(PIN_LED_GREEN, greenLedOn ? HIGH : LOW);
 
-  // 5. Wireless Wi-Fi synchronization + Firebase RTDB upload + ring-buffer recovery
+  // 5. Wireless Wi-Fi synchronization + Firebase RTDB upload + non-blocking buffer recovery
   ensureWifiConnected();
 
   if (now - lastTelemetryTs >= TELEMETRY_INTERVAL_MS) {
@@ -321,9 +383,35 @@ void loop() {
       getIsoTimestamp()
     };
 
-    flushRingBuffer();
+    logLine(
+      "SENSORS",
+      "gate=" + gateStatus +
+      " pir=" + String(pirMotion ? 1 : 0) +
+      " dist=" + String(distanceCm, 1) + "cm" +
+      " servo=" + String(currentServoAngle) + "deg(" + scanStatus + ")" +
+      " obstacle=" + String(obstacleDetected ? "YES" : "NO") +
+      " buzzer=" + String(buzzerOn ? "ON" : "OFF")
+    );
+
+    if (bufCount > 0) {
+      flushOneBufferedSample();
+    }
     if (!postTelemetrySampleToFirebase(sample)) {
       pushToRingBuffer(sample);
+      logLine("BUFFER", "Queued sample offline; buffered=" + String(bufCount));
     }
   }
+
+  if (now - lastHeartbeatLogTs >= HEARTBEAT_LOG_INTERVAL_MS) {
+    lastHeartbeatLogTs = now;
+    logLine(
+      "HEARTBEAT",
+      "wifi=" + String(WiFi.status() == WL_CONNECTED ? "OK" : "DOWN") +
+      " rssi=" + String(WiFi.RSSI()) + "dBm" +
+      " heap=" + String(ESP.getFreeHeap()) + "B" +
+      " buffered=" + String(bufCount)
+    );
+  }
+
+  yield();
 }
