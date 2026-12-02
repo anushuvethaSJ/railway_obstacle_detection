@@ -1,5 +1,6 @@
 import { CameraSlot, CameraSessionInfo, MonitoringDirection, SignalItem } from '../types';
-
+export const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://railway-obstacle-detection.onrender.com';
 export interface MobileApiResult<T> {
   ok: boolean;
   data?: T;

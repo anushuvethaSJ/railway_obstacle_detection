@@ -9,14 +9,15 @@
 #define WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
 
 // Backend Server URL
-// Mode A example: "http://192.168.1.100:8000"
-// Mode B example: "https://your-backend-host.example.com"
-#define BACKEND_BASE_URL "http://192.168.1.100:8000"
+// Mode A (Local LAN): "http://192.168.1.100:8000"
+// Mode B (Production Render): "https://railway-obstacle-detection.onrender.com"
+#define BACKEND_BASE_URL "https://railway-obstacle-detection.onrender.com"
 
-// Device Authentication (obtained from POST /api/devices/register)
+// Device Authentication (auto-registered once and stored in NVS, or set manually)
 #define GATE_MODULE_ID "ESP32-GATE-01"
-#define DEVICE_UID "ESP32-GATE-01"
-#define DEVICE_TOKEN "REPLACE_WITH_REGISTERED_DEVICE_TOKEN"
+#define DEVICE_UID "RAILWAY-ESP32-01"
+#define DEVICE_NAME "Railway Gate ESP32"
+#define DEVICE_TOKEN ""
 
 // Pin Assignments (Verified ESP32 DevKit)
 #define PIN_PIR 27

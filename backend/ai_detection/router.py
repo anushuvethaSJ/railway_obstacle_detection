@@ -63,13 +63,12 @@ def save_signal_roi(
         "roi_polygon_json": body.polygon_points,
         "updated_at": now_iso,
     }
-    existing = (
-        sb.table("camera_configs")
-        .select("id")
-        .eq("signal_id", normalized)
-        .maybe_single()
-        .execute()
-    )
+    existing_query = sb.table("camera_configs").select("id").eq("signal_id", normalized)
+    if body.device_id:
+        existing_query = existing_query.eq("device_id", body.device_id)
+    else:
+        existing_query = existing_query.is_("device_id", "null")
+    existing = existing_query.maybe_single().execute()
     if existing.data:
         res = sb.table("camera_configs").update(payload).eq("id", existing.data["id"]).execute()
     else:

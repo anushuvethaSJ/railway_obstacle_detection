@@ -1,10 +1,16 @@
 #include <Arduino.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <HTTPClient.h>
+#include <Preferences.h>
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
 #include <time.h>
 #include "config.h"
+
+#ifndef DEVICE_NAME
+#define DEVICE_NAME "Railway Gate ESP32"
+#endif
 
 struct TelemetrySample {
   String gateStatus;
@@ -20,6 +26,8 @@ struct TelemetrySample {
 };
 
 Servo scanServo;
+Preferences preferences;
+String persistedToken = "";
 TelemetrySample ringBuffer[RING_BUFFER_SIZE];
 int bufHead = 0;
 int bufCount = 0;
@@ -31,6 +39,69 @@ unsigned long lastServoStepTs = 0;
 unsigned long lastTelemetryTs = 0;
 unsigned long lastHeartbeatTs = 0;
 unsigned long lastWifiAttemptTs = 0;
+unsigned long lastRegisterAttemptTs = 0;
+
+bool beginHttpRequest(HTTPClient& http, WiFiClientSecure& secureClient, const String& url) {
+  if (url.startsWith("https://")) {
+    secureClient.setInsecure();
+    return http.begin(secureClient, url);
+  }
+  return http.begin(url);
+}
+
+void loadPersistedToken() {
+  preferences.begin("railmonitor", false);
+  persistedToken = preferences.getString("device_token", "");
+  if (persistedToken.length() == 0) {
+    String fallbackToken = String(DEVICE_TOKEN);
+    if (fallbackToken.length() > 0 && fallbackToken != "REPLACE_WITH_REGISTERED_DEVICE_TOKEN") {
+      persistedToken = fallbackToken;
+      preferences.putString("device_token", persistedToken);
+    }
+  }
+}
+
+bool ensureDeviceRegistered() {
+  if (persistedToken.length() > 0) return true;
+  if (WiFi.status() != WL_CONNECTED) return false;
+
+  unsigned long now = millis();
+  if (now - lastRegisterAttemptTs < 10000) return false;
+  lastRegisterAttemptTs = now;
+
+  WiFiClientSecure secureClient;
+  HTTPClient http;
+  String url = String(BACKEND_BASE_URL) + "/api/devices/register";
+  if (!beginHttpRequest(http, secureClient, url)) return false;
+
+  http.setTimeout(5000);
+  http.addHeader("Content-Type", "application/json");
+
+  JsonDocument reqDoc;
+  reqDoc["device_uid"] = DEVICE_UID;
+  reqDoc["device_name"] = DEVICE_NAME;
+  reqDoc["device_type"] = "ESP32_GATE";
+  reqDoc["platform"] = "ESP32";
+  reqDoc["app_version"] = "1.0.0";
+
+  String body;
+  serializeJson(reqDoc, body);
+  int code = http.POST(body);
+  if (code >= 200 && code < 300) {
+    String resp = http.getString();
+    JsonDocument respDoc;
+    if (deserializeJson(respDoc, resp) == DeserializationError::Ok) {
+      const char* tok = respDoc["device_token"];
+      if (tok && strlen(tok) > 0) {
+        persistedToken = String(tok);
+        preferences.putString("device_token", persistedToken);
+        Serial.println("ESP32 registered and token saved to NVS.");
+      }
+    }
+  }
+  http.end();
+  return persistedToken.length() > 0;
+}
 
 String getIsoTimestamp() {
   struct tm timeinfo;
@@ -68,14 +139,17 @@ void pushToRingBuffer(const TelemetrySample& sample) {
 
 bool postTelemetrySample(const TelemetrySample& sample) {
   if (WiFi.status() != WL_CONNECTED) return false;
+  if (!ensureDeviceRegistered()) return false;
 
+  WiFiClientSecure secureClient;
   HTTPClient http;
   String url = String(BACKEND_BASE_URL) + "/api/gate/telemetry";
-  http.begin(url);
+  if (!beginHttpRequest(http, secureClient, url)) return false;
+
   http.setTimeout(3000);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("X-Device-Uid", DEVICE_UID);
-  http.addHeader("X-Device-Token", DEVICE_TOKEN);
+  http.addHeader("X-Device-Token", persistedToken);
 
   JsonDocument doc;
   doc["gate_module_id"] = GATE_MODULE_ID;
@@ -109,12 +183,16 @@ void flushRingBuffer() {
 
 void sendHeartbeat() {
   if (WiFi.status() != WL_CONNECTED) return;
+  if (!ensureDeviceRegistered()) return;
+
+  WiFiClientSecure secureClient;
   HTTPClient http;
   String url = String(BACKEND_BASE_URL) + "/api/devices/heartbeat";
-  http.begin(url);
+  if (!beginHttpRequest(http, secureClient, url)) return;
+
   http.setTimeout(2500);
   http.addHeader("X-Device-Uid", DEVICE_UID);
-  http.addHeader("X-Device-Token", DEVICE_TOKEN);
+  http.addHeader("X-Device-Token", persistedToken);
   http.POST("");
   http.end();
 }
@@ -145,6 +223,8 @@ void setup() {
 
   scanServo.attach(PIN_SERVO);
   scanServo.write(90);
+
+  loadPersistedToken();
 
   // Non-blocking Wi-Fi startup (local detection works immediately even if Wi-Fi is down)
   WiFi.mode(WIFI_STA);

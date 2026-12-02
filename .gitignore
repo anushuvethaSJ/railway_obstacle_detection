@@ -32,3 +32,4 @@ dist-ssr
 !.env.example
 !**/.env.example
 esp32-firmware/include/config.h
+.expo/

@@ -21,7 +21,13 @@
         }
       ],
       "expo-secure-store",
-      "@config-plugins/react-native-webrtc"
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "Allow RAILWAY MONITOR to access your camera.",
+          "microphonePermission": "Allow RAILWAY MONITOR to access your microphone."
+        }
+      ]
     ]
   }
 }

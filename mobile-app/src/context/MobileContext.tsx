@@ -7,7 +7,8 @@ import { mobileApi } from '../services/api';
 import { secureStorage } from '../services/storage';
 import { MobileWebRtcPublisher } from '../services/webrtc';
 
-const DEFAULT_BACKEND_URL = process.env.EXPO_PUBLIC_API_BASE_URL || 'http://192.168.1.100:8000';
+const DEFAULT_BACKEND_URL =
+  process.env.EXPO_PUBLIC_API_BASE_URL || 'https://railway-obstacle-detection.onrender.com';
 
 interface MobileContextType {
   backendUrl: string;

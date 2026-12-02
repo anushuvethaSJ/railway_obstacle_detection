@@ -7,4 +7,4 @@ supabase==2.11.0
 PyJWT==2.10.1
 websockets==13.1
 aiortc==1.11.0
-av==14.0.1
+av==13.1.0
