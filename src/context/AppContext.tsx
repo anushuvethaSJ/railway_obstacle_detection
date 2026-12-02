@@ -12,7 +12,7 @@ import {
   SystemConfiguration,
   UserProfile,
 } from '../types';
-import { backendApi, API_BASE_URL, WS_BASE_URL } from '../services/api';
+import { backendApi, API_BASE_URL, WS_BASE_URL, normalizeAlert } from '../services/api';
 import { TelemetryWebSocketClient, TelemetryEvent } from '../services/ws';
 
 const DEFAULT_CAMERA_SESSIONS: CameraFeedSession[] = [
@@ -243,13 +243,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
         } else if (event.type === 'GATE_TELEMETRY' && event.payload) {
           setGateTelemetry(event.payload as GateTelemetryState);
+          backendApi.getGateHistory().then((r) => r.ok && r.data && setGateHistory(r.data));
         } else if (event.type === 'COLLISION_ANALYSIS' && event.payload) {
           setCollisionAnalysis(event.payload as CollisionAnalysisState);
         } else if (event.type === 'ALERT_CREATED' && event.payload) {
-          setAlerts((prev) => [event.payload as SystemAlertRecord, ...prev]);
+          setAlerts((prev) => [normalizeAlert(event.payload as Record<string, unknown>), ...prev]);
           playAlertBeep();
         } else if (event.type === 'ALERT_ACKNOWLEDGED' && event.payload) {
-          const acked = event.payload as SystemAlertRecord;
+          const acked = normalizeAlert(event.payload as Record<string, unknown>);
           setAlerts((prev) => prev.map((a) => (a.alertId === acked.alertId ? acked : a)));
         }
       }

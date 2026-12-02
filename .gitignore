@@ -24,9 +24,11 @@ dist-ssr
 *.sw?
 *.tsbuildinfo
 
-# Secrets & local hardware/backend configs
+# Environment & secret files (allow .env.example templates only)
 .env
-.env.local
-backend/.env
-mobile-app/.env
+.env.*
+**/.env
+**/.env.*
+!.env.example
+!**/.env.example
 esp32-firmware/include/config.h
