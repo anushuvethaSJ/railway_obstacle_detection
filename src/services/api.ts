@@ -9,11 +9,15 @@ import {
   SystemAlertRecord,
 } from '../types';
 
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000';
+const DEFAULT_RENDER_BACKEND_URL = 'https://railway-obstacle-detection.onrender.com';
+
+export const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || DEFAULT_RENDER_BACKEND_URL
+).replace(/\/+$/, '');
 
 export const WS_BASE_URL =
-  import.meta.env.VITE_WS_URL || 'ws://localhost:8000/ws/telemetry';
+  import.meta.env.VITE_WS_URL ||
+  `${API_BASE_URL.replace(/^http/i, 'ws')}/ws/telemetry`;
 
 export interface ApiResult<T> {
   ok: boolean;

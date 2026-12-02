@@ -200,11 +200,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     refreshAllData();
 
+    let wasOffline = false;
     const wsClient = new TelemetryWebSocketClient(
       (status) => {
         if (status === 'CONNECTED') {
           setBackendStatus('CONNECTED');
           setBackendError(null);
+          if (wasOffline) {
+            wasOffline = false;
+            refreshAllData();
+          }
+        } else if (status === 'OFFLINE' || status === 'ERROR') {
+          wasOffline = true;
+          setBackendStatus(status);
         }
       },
       (event: TelemetryEvent) => {

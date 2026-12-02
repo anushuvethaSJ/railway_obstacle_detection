@@ -19,6 +19,7 @@ export class TelemetryWebSocketClient {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
   private closedManually = false;
+  private reconnectAttempts = 0;
 
   constructor(
     private onStatusChange: (status: 'CONNECTED' | 'CONNECTING' | 'OFFLINE' | 'ERROR') => void,
@@ -27,6 +28,10 @@ export class TelemetryWebSocketClient {
 
   connect() {
     this.closedManually = false;
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
     this.onStatusChange('CONNECTING');
     try {
       const token = localStorage.getItem('railmonitor_token');
@@ -34,6 +39,7 @@ export class TelemetryWebSocketClient {
       this.ws = new WebSocket(url);
 
       this.ws.onopen = () => {
+        this.reconnectAttempts = 0;
         this.onStatusChange('CONNECTED');
       };
 
@@ -47,10 +53,11 @@ export class TelemetryWebSocketClient {
       };
 
       this.ws.onerror = () => {
-        this.onStatusChange('OFFLINE');
+        this.onStatusChange('ERROR');
       };
 
       this.ws.onclose = () => {
+        this.ws = null;
         this.onStatusChange('OFFLINE');
         if (!this.closedManually) {
           this.scheduleReconnect();
@@ -64,12 +71,14 @@ export class TelemetryWebSocketClient {
 
   private scheduleReconnect() {
     if (this.reconnectTimer !== null) return;
+    const delayMs = Math.min(3000 * Math.pow(2, this.reconnectAttempts), 30000);
+    this.reconnectAttempts += 1;
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.closedManually) {
         this.connect();
       }
-    }, 10000);
+    }, delayMs);
   }
 
   disconnect() {
