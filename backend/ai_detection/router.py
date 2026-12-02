@@ -68,9 +68,10 @@ def save_signal_roi(
         existing_query = existing_query.eq("device_id", body.device_id)
     else:
         existing_query = existing_query.is_("device_id", "null")
-    existing = existing_query.maybe_single().execute()
-    if existing.data:
-        res = sb.table("camera_configs").update(payload).eq("id", existing.data["id"]).execute()
+    existing = existing_query.limit(1).execute()
+    existing_row = existing.data[0] if existing.data else None
+    if existing_row:
+        res = sb.table("camera_configs").update(payload).eq("id", existing_row["id"]).execute()
     else:
         res = sb.table("camera_configs").insert(payload).execute()
     return res.data[0]

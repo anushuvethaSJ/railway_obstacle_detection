@@ -79,7 +79,7 @@ async def create_predefined_signal(
     sb = get_supabase()
     normalized_id = body.signal_id.strip().upper()
 
-    existing = sb.table("signals").select("signal_id").eq("signal_id", normalized_id).maybe_single().execute()
+    existing = sb.table("signals").select("signal_id").eq("signal_id", normalized_id).limit(1).execute()
     if existing.data:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -113,10 +113,10 @@ async def register_manual_signal(
         sb.table("system_settings")
         .select("value_json")
         .eq("key", "allow_manual_signal_registration")
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    global_allowed = bool(setting.data["value_json"]) if setting.data else False
+    global_allowed = bool(setting.data[0]["value_json"]) if setting.data else False
     if not global_allowed or (user.role != "admin" and not user.can_register_signals):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -124,7 +124,7 @@ async def register_manual_signal(
         )
 
     normalized_id = body.signal_id.strip().upper()
-    existing = sb.table("signals").select("signal_id").eq("signal_id", normalized_id).maybe_single().execute()
+    existing = sb.table("signals").select("signal_id").eq("signal_id", normalized_id).limit(1).execute()
     if existing.data:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -156,8 +156,9 @@ async def update_signal(
 ):
     sb = get_supabase()
     normalized_id = signal_id.strip().upper()
-    existing = sb.table("signals").select("*").eq("signal_id", normalized_id).maybe_single().execute()
-    if not existing.data:
+    existing = sb.table("signals").select("*").eq("signal_id", normalized_id).limit(1).execute()
+    existing_sig = existing.data[0] if existing.data else None
+    if not existing_sig:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
 
     updates = {k: v for k, v in body.model_dump().items() if v is not None}
@@ -165,7 +166,7 @@ async def update_signal(
         if not updates["is_enabled"]:
             updates["assignment_status"] = "DISABLED"
             updates["status"] = "DISABLED"
-        elif existing.data["assigned_device_id"] is None:
+        elif existing_sig["assigned_device_id"] is None:
             updates["assignment_status"] = "AVAILABLE"
             updates["status"] = "IDLE"
         else:
@@ -190,11 +191,12 @@ async def update_signal(
 async def delete_signal(signal_id: str, user: AuthUser = Depends(require_admin)):
     sb = get_supabase()
     normalized_id = signal_id.strip().upper()
-    existing = sb.table("signals").select("*").eq("signal_id", normalized_id).maybe_single().execute()
-    if not existing.data:
+    existing = sb.table("signals").select("*").eq("signal_id", normalized_id).limit(1).execute()
+    existing_sig = existing.data[0] if existing.data else None
+    if not existing_sig:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
 
-    if existing.data.get("assigned_device_id") is not None:
+    if existing_sig.get("assigned_device_id") is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Cannot delete signal while a device is assigned.",
@@ -212,11 +214,10 @@ async def assign_device_to_signal(
 ):
     sb = get_supabase()
     normalized_id = signal_id.strip().upper()
-    sig_res = sb.table("signals").select("*").eq("signal_id", normalized_id).maybe_single().execute()
-    if not sig_res.data:
+    sig_res = sb.table("signals").select("*").eq("signal_id", normalized_id).limit(1).execute()
+    sig = sig_res.data[0] if sig_res.data else None
+    if not sig:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
-
-    sig = sig_res.data
     if not sig["is_enabled"]:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Disabled signal cannot be assigned")
 
@@ -251,11 +252,12 @@ async def release_device_from_signal(
 ):
     sb = get_supabase()
     normalized_id = signal_id.strip().upper()
-    sig_res = sb.table("signals").select("*").eq("signal_id", normalized_id).maybe_single().execute()
-    if not sig_res.data:
+    sig_res = sb.table("signals").select("*").eq("signal_id", normalized_id).limit(1).execute()
+    sig_row = sig_res.data[0] if sig_res.data else None
+    if not sig_row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
 
-    if sig_res.data.get("assigned_device_id") != device.id:
+    if sig_row.get("assigned_device_id") != device.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device is not assigned to this signal")
 
     updated = (
@@ -263,8 +265,8 @@ async def release_device_from_signal(
         .update(
             {
                 "assigned_device_id": None,
-                "assignment_status": "AVAILABLE" if sig_res.data["is_enabled"] else "DISABLED",
-                "status": "IDLE" if sig_res.data["is_enabled"] else "DISABLED",
+                "assignment_status": "AVAILABLE" if sig_row["is_enabled"] else "DISABLED",
+                "status": "IDLE" if sig_row["is_enabled"] else "DISABLED",
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
         )

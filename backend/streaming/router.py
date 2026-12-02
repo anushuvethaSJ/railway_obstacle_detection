@@ -34,15 +34,16 @@ async def webrtc_signaling(websocket: WebSocket, role: str, session_id: str):
             .select("*")
             .eq("id", session_id)
             .is_("ended_at", "null")
-            .maybe_single()
+            .limit(1)
             .execute()
         )
-        if not session_res.data:
+        session_row = session_res.data[0] if session_res.data else None
+        if not session_row:
             await websocket.send_json({"type": "error", "detail": "Active camera session not found"})
             await websocket.close(code=4404)
             return
 
-        signal_id = session_res.data["signal_id"]
+        signal_id = session_row["signal_id"]
 
         while True:
             msg = await websocket.receive_json()

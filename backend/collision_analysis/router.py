@@ -24,10 +24,10 @@ def evaluate_current_collision_state() -> dict:
         sb.table("system_settings")
         .select("value_json")
         .eq("key", "track_geometry")
-        .maybe_single()
+        .limit(1)
         .execute()
     )
-    geometry = geom_res.data["value_json"] if geom_res.data else None
+    geometry = geom_res.data[0]["value_json"] if geom_res.data else None
 
     trains_res = (
         sb.table("train_tracking")

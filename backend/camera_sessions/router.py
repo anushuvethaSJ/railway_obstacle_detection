@@ -77,8 +77,9 @@ async def start_camera_session(
     device: AuthDevice = Depends(get_authenticated_device),
 ):
     sb = get_supabase()
-    sig = sb.table("signals").select("*").eq("signal_id", body.signal_id.upper()).maybe_single().execute()
-    if not sig.data or not sig.data["is_enabled"]:
+    sig = sb.table("signals").select("*").eq("signal_id", body.signal_id.upper()).limit(1).execute()
+    sig_row = sig.data[0] if sig.data else None
+    if not sig_row or not sig_row["is_enabled"]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Signal unavailable or disabled")
 
     res = sb.table("camera_sessions").insert(

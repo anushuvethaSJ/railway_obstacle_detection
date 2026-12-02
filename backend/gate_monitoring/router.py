@@ -213,13 +213,14 @@ async def ingest_esp32_telemetry(
             "gate_module_id",
             payload.gate_module_id
         )
-        .maybe_single()
+        .limit(1)
         .execute()
     )
 
-    if gate_res.data:
+    existing_gate = gate_res.data[0] if gate_res.data else None
+    if existing_gate:
 
-        gate_id = gate_res.data["id"]
+        gate_id = existing_gate["id"]
 
         # Update gate status
 

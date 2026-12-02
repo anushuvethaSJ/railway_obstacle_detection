@@ -48,8 +48,22 @@ def list_devices():
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_device(body: DeviceRegisterRequest):
     sb = get_supabase()
-    existing = sb.table("devices").select("*").eq("device_uid", body.device_uid).maybe_single().execute()
-    if existing.data and existing.data.get("is_revoked"):
+    try:
+        existing_res = (
+            sb.table("devices")
+            .select("*")
+            .eq("device_uid", body.device_uid)
+            .limit(1)
+            .execute()
+        )
+        existing_device = existing_res.data[0] if existing_res.data else None
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to query existing device: {exc}",
+        )
+
+    if existing_device and existing_device.get("is_revoked"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device has been revoked by admin")
 
     raw_token = secrets.token_urlsafe(32)
@@ -66,10 +80,22 @@ async def register_device(body: DeviceRegisterRequest):
         "updated_at": now_iso,
     }
 
-    if existing.data:
-        res = sb.table("devices").update(payload).eq("device_uid", body.device_uid).execute()
-    else:
-        res = sb.table("devices").insert(payload).execute()
+    try:
+        if existing_device:
+            res = sb.table("devices").update(payload).eq("device_uid", body.device_uid).execute()
+        else:
+            res = sb.table("devices").insert(payload).execute()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to persist device registration: {exc}",
+        )
+
+    if not res.data:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Device registration did not return a database record",
+        )
 
     device_row = res.data[0]
     await telemetry_hub.broadcast("DEVICE_HEARTBEAT", {"device_uid": body.device_uid, "online_state": "ONLINE"})

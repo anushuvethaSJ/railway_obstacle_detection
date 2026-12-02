@@ -56,15 +56,16 @@ def get_current_user(authorization: Optional[str] = Header(default=None)) -> Aut
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token missing subject")
 
     sb = get_supabase()
-    res = sb.table("users").select("*").eq("id", user_id).maybe_single().execute()
-    if not res.data:
+    res = sb.table("users").select("*").eq("id", user_id).limit(1).execute()
+    user_row = res.data[0] if res.data else None
+    if not user_row:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User profile not found")
 
     return AuthUser(
-        user_id=res.data["id"],
-        email=res.data["email"],
-        role=res.data["role"],
-        can_register_signals=bool(res.data["can_register_signals"]),
+        user_id=user_row["id"],
+        email=user_row["email"],
+        role=user_row["role"],
+        can_register_signals=bool(user_row["can_register_signals"]),
     )
 
 
@@ -85,11 +86,10 @@ def get_authenticated_device(
         )
 
     sb = get_supabase()
-    res = sb.table("devices").select("*").eq("device_uid", x_device_uid).maybe_single().execute()
-    if not res.data:
+    res = sb.table("devices").select("*").eq("device_uid", x_device_uid).limit(1).execute()
+    device = res.data[0] if res.data else None
+    if not device:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Device not registered")
-
-    device = res.data
     if device.get("is_revoked"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device access revoked")
 

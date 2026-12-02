@@ -261,6 +261,31 @@ class RailwayAuditTests(unittest.TestCase):
             )
             self.assertEqual(res.status_code, 422)
 
+    def test_device_re_registration_and_revoked_rejection(self):
+        with patch("devices.router.get_supabase", return_value=self.fake_sb):
+            payload = {
+                "device_uid": "ANDROID-TEST-01",
+                "device_name": "Pixel Test",
+                "device_type": "ANDROID_PHONE",
+                "platform": "ANDROID 14",
+                "app_version": "1.0.0",
+            }
+            r1 = self.client.post("/api/devices/register", json=payload)
+            self.assertEqual(r1.status_code, 201)
+            tok1 = r1.json()["device_token"]
+
+            # Re-registration rotates token
+            r2 = self.client.post("/api/devices/register", json=payload)
+            self.assertEqual(r2.status_code, 201)
+            tok2 = r2.json()["device_token"]
+            self.assertNotEqual(tok1, tok2)
+            self.assertEqual(len(self.fake_sb.store["devices"]), 1)
+
+            # Revoked device is rejected with 403
+            self.fake_sb.store["devices"][0]["is_revoked"] = True
+            r3 = self.client.post("/api/devices/register", json=payload)
+            self.assertEqual(r3.status_code, 403)
+
 
 if __name__ == "__main__":
     unittest.main()
