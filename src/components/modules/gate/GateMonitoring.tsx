@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { ShieldCheck, Wifi, WifiOff, Cpu, Info } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
+import { backendApi } from '../../../services/api';
 import { GlassCard } from '../../common/GlassCard';
 import { Badge } from '../../common/Badge';
 
 export const GateMonitoring: React.FC = () => {
   const { gateTelemetry, gateHistory, backendStatus } = useApp();
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [commandPending, setCommandPending] = useState<'OPEN' | 'CLOSE' | null>(null);
+  const [commandFeedback, setCommandFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
@@ -36,6 +39,18 @@ export const GateMonitoring: React.FC = () => {
       ? 'danger'
       : 'neutral';
 
+  const handleGateCommand = async (cmd: 'OPEN' | 'CLOSE') => {
+    setCommandPending(cmd);
+    setCommandFeedback(null);
+    const res = await backendApi.sendGateCommand(gateTelemetry.gateModuleId || 'ESP32-GATE-01', cmd);
+    setCommandPending(null);
+    if (res.ok) {
+      setCommandFeedback(`Command ${cmd} queued for ESP32`);
+    } else {
+      setCommandFeedback(res.error || `Failed to send ${cmd} command`);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -50,7 +65,23 @@ export const GateMonitoring: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={!isBackendUp || commandPending !== null}
+            onClick={() => handleGateCommand('OPEN')}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white transition"
+          >
+            {commandPending === 'OPEN' ? 'Sending...' : 'OPEN Gate'}
+          </button>
+          <button
+            type="button"
+            disabled={!isBackendUp || commandPending !== null}
+            onClick={() => handleGateCommand('CLOSE')}
+            className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-600/80 hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed text-white transition"
+          >
+            {commandPending === 'CLOSE' ? 'Sending...' : 'CLOSE Gate'}
+          </button>
           <Badge variant={connectionVariant}>
             {connectionState === 'ONLINE' ? (
               <span className="flex items-center gap-1.5">
@@ -65,6 +96,12 @@ export const GateMonitoring: React.FC = () => {
           <Badge variant="neutral">Gate: {gateTelemetry.gateStatus}</Badge>
         </div>
       </div>
+
+      {commandFeedback && (
+        <div className="text-xs font-mono text-slate-300 bg-slate-800/70 border border-slate-700/60 rounded-lg px-3 py-2">
+          {commandFeedback}
+        </div>
+      )}
 
       {/* Sensor Telemetry Grid */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">

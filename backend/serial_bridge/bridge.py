@@ -110,6 +110,30 @@ def parse_telemetry_line(raw_line: str, device_id: str) -> Optional[Dict[str, An
         return None
 
 
+def format_http_error(resp: httpx.Response, endpoint: Optional[str] = None) -> str:
+    """Format HTTP error details safely without exposing tokens, passwords, or secrets."""
+    target_url = endpoint or (str(resp.request.url) if resp.request else "unknown")
+    body_preview = resp.text.strip()[:500]
+    detail_msg = ""
+    try:
+        data = resp.json()
+        if isinstance(data, dict):
+            sanitized = {
+                k: (
+                    "***"
+                    if any(s in k.lower() for s in ("token", "password", "secret", "auth", "key"))
+                    else v
+                )
+                for k, v in data.items()
+            }
+            if "detail" in sanitized:
+                detail_msg = f" | detail={sanitized['detail']}"
+            body_preview = json.dumps(sanitized)[:500]
+    except ValueError:
+        pass
+    return f"endpoint={target_url} | status={resp.status_code}{detail_msg} | body={body_preview}"
+
+
 def ensure_device_token(client: httpx.Client, cfg: SerialBridgeConfig) -> str:
     if cfg.device_token:
         return cfg.device_token
@@ -175,8 +199,55 @@ def forward_telemetry(client: httpx.Client, cfg: SerialBridgeConfig, payload: Di
         )
         return True
 
-    print(f"[UPLOAD ERROR] HTTP {resp.status_code}: {resp.text[:200]}")
+    print(f"[UPLOAD ERROR] {format_http_error(resp, url)}")
     return False
+
+
+def poll_and_forward_command(
+    client: httpx.Client,
+    cfg: SerialBridgeConfig,
+    ser: serial.Serial,
+) -> Optional[str]:
+    """Poll backend for pending OPEN/CLOSE gate command and write it to ESP32 USB Serial."""
+    token = ensure_device_token(client, cfg)
+    url = f"{cfg.backend_url}/api/gate/command/pending"
+    resp = client.get(
+        url,
+        params={"gate_module_id": cfg.device_id},
+        headers={
+            "X-Device-Uid": cfg.device_uid,
+            "X-Device-Token": token,
+        },
+        timeout=5.0,
+    )
+    if resp.status_code == 401:
+        cfg.device_token = ""
+        if TOKEN_CACHE_FILE.exists():
+            TOKEN_CACHE_FILE.unlink()
+        token = ensure_device_token(client, cfg)
+        resp = client.get(
+            url,
+            params={"gate_module_id": cfg.device_id},
+            headers={
+                "X-Device-Uid": cfg.device_uid,
+                "X-Device-Token": token,
+            },
+            timeout=5.0,
+        )
+
+    if not (200 <= resp.status_code < 300):
+        print(f"[CMD POLL ERROR] {format_http_error(resp, url)}")
+        return None
+
+    data = resp.json()
+    command = str(data.get("command") or "").upper()
+    if data.get("has_command") and command in ("OPEN", "CLOSE"):
+        cmd_line = json.dumps({"command": command}) + "\n"
+        ser.write(cmd_line.encode("utf-8"))
+        ser.flush()
+        print(f"[SERIAL TX] Sent command '{command}' to {cfg.serial_port}")
+        return command
+    return None
 
 
 def run_bridge() -> None:
@@ -189,9 +260,20 @@ def run_bridge() -> None:
     with httpx.Client() as client:
         while True:
             try:
-                with serial.Serial(cfg.serial_port, cfg.serial_baudrate, timeout=2.0) as ser:
+                with serial.Serial(cfg.serial_port, cfg.serial_baudrate, timeout=0.5) as ser:
                     print(f"[SERIAL] Connected to {cfg.serial_port} at {cfg.serial_baudrate} baud.")
+                    last_cmd_poll = 0.0
                     while True:
+                        now_mono = time.monotonic()
+                        if now_mono - last_cmd_poll >= 1.0:
+                            last_cmd_poll = now_mono
+                            try:
+                                poll_and_forward_command(client, cfg, ser)
+                            except httpx.HTTPStatusError as exc:
+                                print(f"[CMD POLL ERROR] {format_http_error(exc.response)}")
+                            except Exception as exc:
+                                print(f"[CMD POLL ERROR] Failed to poll gate command: {exc}")
+
                         raw_bytes = ser.readline()
                         if not raw_bytes:
                             continue
@@ -210,6 +292,8 @@ def run_bridge() -> None:
                         print(f"[SERIAL RX] {raw_line}")
                         try:
                             forward_telemetry(client, cfg, payload)
+                        except httpx.HTTPStatusError as exc:
+                            print(f"[BACKEND ERROR] {format_http_error(exc.response)}")
                         except Exception as exc:
                             print(f"[BACKEND ERROR] Failed to forward telemetry: {exc}")
             except serial.SerialException as exc:

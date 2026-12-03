@@ -211,6 +211,15 @@ export const backendApi = {
     const res = await request<RawRecord[]>('/api/gate/history');
     return res.ok && res.data ? { ok: true, data: res.data.map(normalizeGateHistory) } : (res as ApiResult<GateSensorHistoryEntry[]>);
   },
+  sendGateCommand: async (
+    gateModuleId: string,
+    command: 'OPEN' | 'CLOSE'
+  ): Promise<ApiResult<{ status: string; gate_module_id: string; command: string; queued_at: string }>> => {
+    return request('/api/gate/command', {
+      method: 'POST',
+      body: JSON.stringify({ gate_module_id: gateModuleId, command }),
+    });
+  },
   getAlerts: async (): Promise<ApiResult<SystemAlertRecord[]>> => {
     const res = await request<RawRecord[]>('/api/alerts');
     return res.ok && res.data ? { ok: true, data: res.data.map(normalizeAlert) } : (res as ApiResult<SystemAlertRecord[]>);

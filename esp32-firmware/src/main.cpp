@@ -7,6 +7,14 @@
 #define SERIAL_BAUDRATE 115200
 #endif
 
+#ifndef RADAR_STEP_DEG
+#define RADAR_STEP_DEG 2
+#endif
+
+#ifndef RADAR_STEP_INTERVAL_MS
+#define RADAR_STEP_INTERVAL_MS 35
+#endif
+
 Servo scanServo;
 
 int currentServoAngle = SERVO_MIN_ANGLE;
@@ -14,6 +22,11 @@ int servoDir = 1;
 unsigned long lastMotionTs = 0;
 unsigned long lastServoStepTs = 0;
 unsigned long lastTelemetryTs = 0;
+bool hasRemoteGateCmd = false;
+bool remoteGateClosed = false;
+bool remoteCommandHoldActive = false;
+bool lastPhysicalGateClosed = false;
+String serialRxBuffer = "";
 
 float measureUltrasonicCm() {
   digitalWrite(PIN_TRIG, LOW);
@@ -83,14 +96,79 @@ void setup() {
   digitalWrite(PIN_LED_GREEN, HIGH);
 
   scanServo.attach(PIN_SERVO);
-  scanServo.write(90);
+  currentServoAngle = SERVO_MIN_ANGLE;
+  scanServo.write(currentServoAngle);
+  lastPhysicalGateClosed = (digitalRead(PIN_GATE_SWITCH) == LOW);
+}
+
+void applyGateCommand(const String& rawCmd) {
+  String cmd = rawCmd;
+  cmd.trim();
+  cmd.toUpperCase();
+  if (cmd == "OPEN") {
+    hasRemoteGateCmd = true;
+    remoteGateClosed = false;
+    remoteCommandHoldActive = true;
+    currentServoAngle = SERVO_MIN_ANGLE;
+    scanServo.write(currentServoAngle);
+    lastTelemetryTs = 0;
+  } else if (cmd == "CLOSE") {
+    hasRemoteGateCmd = true;
+    remoteGateClosed = true;
+    remoteCommandHoldActive = true;
+    currentServoAngle = 90;
+    scanServo.write(currentServoAngle);
+    lastTelemetryTs = 0;
+  } else if (cmd == "SCAN" || cmd == "RADAR") {
+    hasRemoteGateCmd = false;
+    remoteCommandHoldActive = false;
+    lastTelemetryTs = 0;
+  }
+}
+
+void processSerialCommands() {
+  while (Serial.available() > 0) {
+    char c = static_cast<char>(Serial.read());
+    if (c == '\r') {
+      continue;
+    }
+    if (c == '\n') {
+      serialRxBuffer.trim();
+      if (serialRxBuffer.length() > 0) {
+        if (serialRxBuffer.startsWith("{")) {
+          JsonDocument doc;
+          if (!deserializeJson(doc, serialRxBuffer)) {
+            const char* cmdVal = doc["command"] | "";
+            if (cmdVal[0] != '\0') {
+              applyGateCommand(String(cmdVal));
+            }
+          }
+        } else {
+          applyGateCommand(serialRxBuffer);
+        }
+      }
+      serialRxBuffer = "";
+    } else if (serialRxBuffer.length() < 256) {
+      serialRxBuffer += c;
+    }
+  }
 }
 
 void loop() {
   unsigned long now = millis();
+  processSerialCommands();
 
-  // 1. Read manual gate limit switch (gate is strictly manual)
-  bool gateClosed = (digitalRead(PIN_GATE_SWITCH) == LOW);
+  // 1. Physical gate switch priority: any physical switch change overrides remote hold and resumes radar mode
+  bool physicalGateClosed = (digitalRead(PIN_GATE_SWITCH) == LOW);
+  if (physicalGateClosed != lastPhysicalGateClosed) {
+    lastPhysicalGateClosed = physicalGateClosed;
+    hasRemoteGateCmd = false;
+    remoteCommandHoldActive = false;
+    currentServoAngle = physicalGateClosed ? 90 : SERVO_MIN_ANGLE;
+    scanServo.write(currentServoAngle);
+    lastTelemetryTs = 0;
+  }
+  bool gateClosed = hasRemoteGateCmd ? remoteGateClosed : physicalGateClosed;
   String gateStatus = gateClosed ? "CLOSED" : "OPEN";
 
   // 2. Read PIR HC-SR501 motion sensor
@@ -99,13 +177,13 @@ void loop() {
     lastMotionTs = now;
   }
 
-  // 3. Offline-capable local ultrasonic scan when gate is closed & motion triggered
-  bool scanningActive = gateClosed && (pirMotion || (now - lastMotionTs < SCAN_HOLD_MS));
+  // 3. Continuous non-blocking RADAR sweep (0 -> 180 -> 0) unless paused by a remote gate command
+  bool scanningActive = !remoteCommandHoldActive;
   String scanStatus = scanningActive ? "SCANNING" : "IDLE";
 
-  if (scanningActive && (now - lastServoStepTs >= 200)) {
+  if (scanningActive && (now - lastServoStepTs >= RADAR_STEP_INTERVAL_MS)) {
     lastServoStepTs = now;
-    currentServoAngle += (servoDir * SERVO_STEP_DEG);
+    currentServoAngle += (servoDir * RADAR_STEP_DEG);
     if (currentServoAngle >= SERVO_MAX_ANGLE) {
       currentServoAngle = SERVO_MAX_ANGLE;
       servoDir = -1;
@@ -117,7 +195,7 @@ void loop() {
   }
 
   float distanceCm = measureUltrasonicCm();
-  bool obstacleDetected = scanningActive && (distanceCm > 2.0f && distanceCm <= OBSTACLE_THRESHOLD_CM);
+  bool obstacleDetected = (scanningActive || gateClosed) && (distanceCm > 2.0f && distanceCm <= OBSTACLE_THRESHOLD_CM);
 
   // 4. Local safety indicators (work 100% independently without laptop or internet)
   bool buzzerOn = obstacleDetected;

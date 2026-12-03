@@ -75,6 +75,15 @@ def require_admin(user: AuthUser = Depends(get_current_user)) -> AuthUser:
     return user
 
 
+def require_operator(user: AuthUser = Depends(get_current_user)) -> AuthUser:
+    if user.role not in ("admin", "operator"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Operator or admin role required",
+        )
+    return user
+
+
 def get_authenticated_device(
     x_device_uid: Optional[str] = Header(default=None),
     x_device_token: Optional[str] = Header(default=None),

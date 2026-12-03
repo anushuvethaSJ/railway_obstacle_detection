@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field
 
 from authentication.dependencies import (
     AuthDevice,
+    AuthUser,
     get_authenticated_device,
+    require_operator,
 )
 from database.client import get_supabase
 from websocket.hub import telemetry_hub
@@ -23,6 +25,12 @@ _serial_latest_by_gate: dict[str, dict] = {}
 _serial_last_seen_by_gate: dict[str, datetime] = {}
 _serial_latest_gate_id: Optional[str] = None
 _serial_history_cache: deque = deque(maxlen=200)
+_pending_gate_commands: dict[str, deque] = {}
+
+
+class GateCommandRequest(BaseModel):
+    gate_module_id: str = "ESP32-GATE-01"
+    command: Literal["OPEN", "CLOSE"]
 
 
 # ==========================================
@@ -600,4 +608,52 @@ def get_gate_connection_status(gate_module_id: Optional[str] = None):
         "seconds_since_heartbeat":
             round(age, 2),
 
+    }
+
+
+@router.post("/command")
+async def enqueue_gate_command(
+    body: GateCommandRequest,
+    user: AuthUser = Depends(require_operator),
+):
+    """Queue an OPEN or CLOSE command for the ESP32 USB serial bridge."""
+    queue = _pending_gate_commands.setdefault(body.gate_module_id, deque(maxlen=20))
+    queued_at = datetime.now(timezone.utc).isoformat()
+    entry = {
+        "gate_module_id": body.gate_module_id,
+        "command": body.command,
+        "queued_at": queued_at,
+        "requested_by": user.email,
+    }
+    queue.append(entry)
+    await telemetry_hub.broadcast("GATE_COMMAND_QUEUED", entry)
+    return {
+        "status": "queued",
+        "gate_module_id": body.gate_module_id,
+        "command": body.command,
+        "queued_at": queued_at,
+        "requested_by": user.email,
+    }
+
+
+@router.get("/command/pending")
+def pop_pending_gate_command(
+    gate_module_id: str = "ESP32-GATE-01",
+    device: AuthDevice = Depends(get_authenticated_device),
+):
+    """Return and pop the next pending gate command for the authenticated ESP32 bridge."""
+    if device.device_type != "ESP32_GATE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only ESP32_GATE devices may poll gate commands",
+        )
+    queue = _pending_gate_commands.get(gate_module_id)
+    if not queue:
+        return {"has_command": False, "gate_module_id": gate_module_id, "command": None}
+    entry = queue.popleft()
+    return {
+        "has_command": True,
+        "gate_module_id": entry["gate_module_id"],
+        "command": entry["command"],
+        "queued_at": entry["queued_at"],
     }
