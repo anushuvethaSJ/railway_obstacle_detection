@@ -27,11 +27,19 @@ class DeviceRegisterRequest(BaseModel):
 
 @router.get("")
 def list_devices():
-    sb = get_supabase()
-    settings = get_settings()
-    res = sb.table("devices").select(
-        "id,device_uid,device_name,device_type,platform,app_version,online_state,last_heartbeat,is_revoked,registered_at"
-    ).order("registered_at", desc=True).execute()
+    try:
+        sb = get_supabase()
+        settings = get_settings()
+        res = sb.table("devices").select(
+            "id,device_uid,device_name,device_type,platform,app_version,online_state,last_heartbeat,is_revoked,registered_at"
+        ).order("registered_at", desc=True).execute()
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to query devices from database: {exc}",
+        )
 
     now = datetime.now(timezone.utc)
     devices = res.data or []
@@ -47,8 +55,8 @@ def list_devices():
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_device(body: DeviceRegisterRequest):
-    sb = get_supabase()
     try:
+        sb = get_supabase()
         existing_res = (
             sb.table("devices")
             .select("*")
@@ -57,6 +65,8 @@ async def register_device(body: DeviceRegisterRequest):
             .execute()
         )
         existing_device = existing_res.data[0] if existing_res.data else None
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

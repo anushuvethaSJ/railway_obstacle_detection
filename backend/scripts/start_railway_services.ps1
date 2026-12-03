@@ -58,18 +58,18 @@ if (-not $aiReady) {
     "[$(Get-Date -Format o)] WARNING: /api/ai/status did not report enabled=true within 30s." | Add-Content $AiCheckLog
 }
 
-# 3. Start USB Serial Bridge (COM10 @ 115200 -> Render; handles COM10 unavailable safely)
+# 3. Start USB Serial Bridge (COM11 @ 115200 -> Render; handles COM11 unavailable safely)
 if (Test-ProcessRunningByCommand "serial_bridge\bridge.py") {
     "[$(Get-Date -Format o)] Serial bridge already running." | Add-Content (Join-Path $LogDir "serial-bridge.out.log")
 } else {
-    $env:SERIAL_PORT = "COM10"
+    $env:SERIAL_PORT = "COM11"
     $env:SERIAL_BAUDRATE = "115200"
     $env:BACKEND_URL = "https://railway-obstacle-detection.onrender.com"
 
     $bridgeOut = Join-Path $LogDir "serial-bridge.out.log"
     $bridgeErr = Join-Path $LogDir "serial-bridge.err.log"
     $brProc = Start-Process -FilePath $PythonExe `
-        -ArgumentList $BridgeScript `
+        -ArgumentList "-u", $BridgeScript `
         -WorkingDirectory $BackendDir `
         -RedirectStandardOutput $bridgeOut `
         -RedirectStandardError $bridgeErr `

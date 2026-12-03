@@ -257,7 +257,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     wsClient.connect();
-    return () => wsClient.disconnect();
+    const gatePollInterval = window.setInterval(() => {
+      backendApi.getGateTelemetry().then((r) => {
+        if (r.ok && r.data) {
+          setGateTelemetry(r.data);
+        }
+      });
+      backendApi.getGateHistory().then((r) => {
+        if (r.ok && r.data) {
+          setGateHistory(r.data);
+        }
+      });
+    }, 5000);
+
+    return () => {
+      window.clearInterval(gatePollInterval);
+      wsClient.disconnect();
+    };
   }, [refreshAllData, playAlertBeep]);
 
   const updateConfig = (partial: Partial<SystemConfiguration>) => {

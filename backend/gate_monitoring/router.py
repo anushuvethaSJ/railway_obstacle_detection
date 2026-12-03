@@ -19,8 +19,9 @@ router = APIRouter(
     tags=["gate_monitoring"]
 )
 
-_serial_latest_cache: Optional[dict] = None
-_serial_last_seen_utc: Optional[datetime] = None
+_serial_latest_by_gate: dict[str, dict] = {}
+_serial_last_seen_by_gate: dict[str, datetime] = {}
+_serial_latest_gate_id: Optional[str] = None
 _serial_history_cache: deque = deque(maxlen=200)
 
 
@@ -90,22 +91,28 @@ class SerialGateTelemetryPayload(BaseModel):
 # ==========================================
 
 @router.get("/latest")
-def get_latest_gate_telemetry():
-    if _serial_latest_cache is not None:
+def get_latest_gate_telemetry(gate_module_id: Optional[str] = None):
+    target_gate = gate_module_id or _serial_latest_gate_id
+    if target_gate and target_gate in _serial_latest_by_gate:
+        last_seen = _serial_last_seen_by_gate.get(target_gate)
         is_recent = (
-            _serial_last_seen_utc is not None
-            and (datetime.now(timezone.utc) - _serial_last_seen_utc).total_seconds() <= 15.0
+            last_seen is not None
+            and (datetime.now(timezone.utc) - last_seen).total_seconds() <= 15.0
         )
         return {
-            **_serial_latest_cache,
+            **_serial_latest_by_gate[target_gate],
             "esp32WifiStatus": "ONLINE" if is_recent else "OFFLINE",
         }
 
     try:
         sb = get_supabase()
-    except HTTPException:
+        gate_query = sb.table("gate_devices").select("*")
+        if gate_module_id:
+            gate_query = gate_query.eq("gate_module_id", gate_module_id)
+        gate_res = gate_query.order("updated_at", desc=True).limit(1).execute()
+    except Exception:
         return {
-            "gateModuleId": "ESP32-GATE-01",
+            "gateModuleId": gate_module_id or "ESP32-GATE-01",
             "gateStatus": "UNKNOWN",
             "pirMotionDetected": None,
             "ultrasonicDistanceCm": None,
@@ -118,14 +125,6 @@ def get_latest_gate_telemetry():
             "esp32WifiStatus": "OFFLINE",
             "lastSensorUpdate": None,
         }
-
-    gate_res = (
-        sb.table("gate_devices")
-        .select("*")
-        .order("updated_at", desc=True)
-        .limit(1)
-        .execute()
-    )
 
     if not gate_res.data:
 
@@ -222,7 +221,7 @@ def get_gate_history(limit: int = 100):
             .execute()
         )
         return res.data or []
-    except HTTPException:
+    except Exception:
         return []
 
 
@@ -231,7 +230,7 @@ async def ingest_serial_telemetry(
     payload: SerialGateTelemetryPayload,
     device: AuthDevice = Depends(get_authenticated_device),
 ):
-    global _serial_latest_cache, _serial_last_seen_utc
+    global _serial_latest_gate_id
 
     if device.device_type != "ESP32_GATE":
         raise HTTPException(
@@ -259,8 +258,9 @@ async def ingest_serial_telemetry(
         "esp32Timestamp": payload.timestamp,
         "transport": "USB_SERIAL_BRIDGE",
     }
-    _serial_latest_cache = latest_state
-    _serial_last_seen_utc = now_dt
+    _serial_latest_by_gate[payload.gate_module_id] = latest_state
+    _serial_last_seen_by_gate[payload.gate_module_id] = now_dt
+    _serial_latest_gate_id = payload.gate_module_id
     _serial_history_cache.appendleft(
         {
             "id": f"SER-{int(now_dt.timestamp() * 1000)}",
@@ -520,22 +520,23 @@ async def ingest_esp32_telemetry(
 # ==========================================
 
 @router.get("/status")
-def get_gate_connection_status():
-    if _serial_last_seen_utc is not None and _serial_latest_cache is not None:
-        age = (datetime.now(timezone.utc) - _serial_last_seen_utc).total_seconds()
+def get_gate_connection_status(gate_module_id: Optional[str] = None):
+    target_gate = gate_module_id or _serial_latest_gate_id
+    if target_gate and target_gate in _serial_last_seen_by_gate and target_gate in _serial_latest_by_gate:
+        age = (datetime.now(timezone.utc) - _serial_last_seen_by_gate[target_gate]).total_seconds()
         is_online = age <= 15.0
         return {
             "connected": is_online,
             "status": "ONLINE" if is_online else "OFFLINE",
-            "gate_module_id": _serial_latest_cache["gateModuleId"],
+            "gate_module_id": target_gate,
             "wifi_status": "ONLINE" if is_online else "OFFLINE",
-            "last_heartbeat": _serial_last_seen_utc.isoformat(),
+            "last_heartbeat": _serial_last_seen_by_gate[target_gate].isoformat(),
             "seconds_since_heartbeat": round(age, 2),
         }
 
     try:
         sb = get_supabase()
-    except HTTPException:
+    except Exception:
         return {
             "connected": False,
             "status": "OFFLINE",

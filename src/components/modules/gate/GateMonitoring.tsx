@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShieldCheck, Wifi, WifiOff, Cpu, Info } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { GlassCard } from '../../common/GlassCard';
@@ -6,25 +6,35 @@ import { Badge } from '../../common/Badge';
 
 export const GateMonitoring: React.FC = () => {
   const { gateTelemetry, gateHistory, backendStatus } = useApp();
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const isBackendUp = backendStatus === 'CONNECTED';
-  const hasData = gateTelemetry.lastSensorUpdate !== null;
-  const isOnline = isBackendUp && gateTelemetry.esp32WifiStatus === 'ONLINE' && hasData;
+  const lastUpdateMs = gateTelemetry.lastSensorUpdate ? Date.parse(gateTelemetry.lastSensorUpdate) : NaN;
+  const hasData = Number.isFinite(lastUpdateMs);
+  const isStale = hasData && nowMs - lastUpdateMs > 15000;
+  const isOnline =
+    isBackendUp &&
+    gateTelemetry.esp32WifiStatus === 'ONLINE' &&
+    hasData &&
+    !isStale;
 
-  const connectionLabel = !isBackendUp
-    ? 'Backend unavailable'
-    : !hasData
-    ? 'Waiting for ESP32 data'
+  const connectionState: 'ONLINE' | 'OFFLINE' | 'ERROR' = !isBackendUp
+    ? 'ERROR'
     : isOnline
-    ? 'Connected'
-    : 'Disconnected';
+    ? 'ONLINE'
+    : 'OFFLINE';
 
-  const connectionVariant = !isBackendUp
-    ? 'danger'
-    : isOnline
-    ? 'success'
-    : !hasData
-    ? 'neutral'
-    : 'danger';
+  const connectionVariant =
+    connectionState === 'ONLINE'
+      ? 'success'
+      : connectionState === 'ERROR'
+      ? 'danger'
+      : 'neutral';
 
   return (
     <div className="space-y-6">
@@ -42,13 +52,13 @@ export const GateMonitoring: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <Badge variant={connectionVariant}>
-            {isOnline ? (
+            {connectionState === 'ONLINE' ? (
               <span className="flex items-center gap-1.5">
-                <Wifi className="w-3 h-3" /> ESP32 USB Bridge: {connectionLabel}
+                <Wifi className="w-3 h-3" /> ESP32: ONLINE
               </span>
             ) : (
               <span className="flex items-center gap-1.5">
-                <WifiOff className="w-3 h-3" /> ESP32: {connectionLabel}
+                <WifiOff className="w-3 h-3" /> ESP32: {connectionState}
               </span>
             )}
           </Badge>
