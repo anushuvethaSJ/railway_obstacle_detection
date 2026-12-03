@@ -11,6 +11,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { useDroidCam } from '../../context/DroidCamContext';
 import { Badge } from '../common/Badge';
 
 export const TopNavigation: React.FC = () => {
@@ -27,6 +28,8 @@ export const TopNavigation: React.FC = () => {
     updateConfig,
     currentUser,
   } = useApp();
+  const { notifications, clearNotifications } = useDroidCam();
+  const totalNotifications = unacknowledgedAlertCount + notifications.length;
 
   const [currentDateTime, setCurrentDateTime] = useState<string>('');
   const [showDropdown, setShowDropdown] = useState(false);
@@ -133,9 +136,9 @@ export const TopNavigation: React.FC = () => {
             title="Alerts"
           >
             <Bell className="w-4 h-4" />
-            {unacknowledgedAlertCount > 0 && (
+            {totalNotifications > 0 && (
               <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-600 text-[10px] font-mono font-bold text-white flex items-center justify-center">
-                {unacknowledgedAlertCount}
+                {totalNotifications}
               </span>
             )}
           </button>
@@ -144,13 +147,37 @@ export const TopNavigation: React.FC = () => {
             <div className="absolute right-0 mt-2 w-80 rounded-xl bg-[#111827] border border-[#2a3954] shadow-xl p-3.5 z-50">
               <div className="flex items-center justify-between pb-2.5 border-b border-[#233048]">
                 <span className="text-xs font-semibold text-slate-200">Recent Alerts</span>
-                <Badge variant={unacknowledgedAlertCount > 0 ? 'danger' : 'neutral'} size="sm">
-                  {unacknowledgedAlertCount} Unacked
-                </Badge>
+                <div className="flex items-center gap-2">
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearNotifications}
+                      className="text-[10px] font-mono text-slate-400 hover:text-slate-200"
+                    >
+                      Clear AI
+                    </button>
+                  )}
+                  <Badge variant={totalNotifications > 0 ? 'danger' : 'neutral'} size="sm">
+                    {totalNotifications} Active
+                  </Badge>
+                </div>
               </div>
 
               <div className="max-h-60 overflow-y-auto divide-y divide-[#1e293b] my-2">
-                {alerts.length === 0 ? (
+                {notifications.slice(0, 5).map((n) => (
+                  <div key={n.id} className="py-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-rose-400">{n.warning}</span>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {new Date(n.timestamp).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 mt-0.5">
+                      {n.className} ({n.category}) • {Math.round(n.confidence * 100)}%
+                    </p>
+                  </div>
+                ))}
+                {alerts.length === 0 && notifications.length === 0 ? (
                   <p className="py-6 text-center text-xs text-slate-400 font-mono">
                     No active alerts recorded.
                   </p>

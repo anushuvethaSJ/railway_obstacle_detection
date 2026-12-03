@@ -22,18 +22,46 @@ class AiStreamBridge:
     def __init__(self) -> None:
         self.pipeline = None
         self.enabled = False
+        self.init_error: str | None = None
+        self.weights_path: str = os.path.join(AI_ENGINE_DIR, "yolov8n.pt")
         self._last_persist: Dict[str, float] = {}
 
     def initialize(self) -> None:
         try:
             from pipeline import RailwayAiPipeline  # type: ignore
 
-            self.pipeline = RailwayAiPipeline(target_fps=4.0)
+            weights = self.weights_path if os.path.exists(self.weights_path) else "yolov8n.pt"
+            self.pipeline = RailwayAiPipeline(weights_path=weights, target_fps=4.0)
             self.enabled = True
-            logger.info("AI Stream Bridge initialized with RailwayAiPipeline.")
+            self.init_error = None
+            logger.info("AI Stream Bridge initialized with RailwayAiPipeline (%s).", weights)
         except Exception as exc:
             self.enabled = False
+            self.init_error = str(exc)
             logger.warning("AI Engine not loaded in backend process (%s). Use external AI worker or install ai-engine/requirements.txt.", exc)
+
+    def detect_frame_bgr(
+        self,
+        session_id: str,
+        signal_id: str,
+        frame_bgr,
+        roi_points=None,
+    ):
+        if not self.enabled or self.pipeline is None:
+            raise RuntimeError(self.init_error or "AI detection pipeline is not initialized")
+        if roi_points is not None:
+            self.pipeline.configure_session(
+                session_id=session_id,
+                signal_id=signal_id,
+                roi_points=roi_points,
+            )
+        tracks = self.pipeline.process_frame(
+            session_id=session_id,
+            signal_id=signal_id,
+            frame_bgr=frame_bgr,
+            force=True,
+        )
+        return tracks or []
 
     def on_video_frame(self, session_id: str, signal_id: str, frame_bgr) -> None:
         if not self.enabled or self.pipeline is None:

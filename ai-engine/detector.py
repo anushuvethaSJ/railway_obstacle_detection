@@ -3,29 +3,41 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from ultralytics import YOLO
 
-# Mapping COCO / custom class names to Railway Monitor categories
-DEFAULT_CLASS_MAP: Dict[str, str] = {
-    "person": "person",
-    "dog": "dog",
-    "cat": "cat",
-    "cow": "cow",
-    "horse": "animal",
-    "sheep": "animal",
-    "bear": "animal",
-    "train": "train",
-    "suitcase": "obstacle",
-    "backpack": "obstacle",
-    "handbag": "obstacle",
-    "bicycle": "obstacle",
-    "motorcycle": "obstacle",
-    "car": "obstacle",
-    "truck": "obstacle",
-    # Custom-trained railway obstacle classes (when using custom weights):
-    "stone": "obstacle",
-    "rock": "obstacle",
-    "debris": "obstacle",
-    "tree_branch": "obstacle",
+ANIMAL_CLASSES = {
+    "bird",
+    "cat",
+    "dog",
+    "horse",
+    "sheep",
+    "cow",
+    "elephant",
+    "bear",
+    "zebra",
+    "giraffe",
 }
+
+VEHICLE_CLASSES = {
+    "bicycle",
+    "car",
+    "motorcycle",
+    "airplane",
+    "bus",
+    "truck",
+    "boat",
+}
+
+
+def categorize_class_name(raw_name: str) -> str:
+    name = raw_name.strip().lower()
+    if name == "person":
+        return "person"
+    if name == "train":
+        return "train"
+    if name in ANIMAL_CLASSES:
+        return "animal"
+    if name in VEHICLE_CLASSES:
+        return "vehicle"
+    return "obstacle"
 
 
 @dataclass
@@ -39,20 +51,22 @@ class RawDetection:
 class YoloObjectDetector:
     """Wrapper around Ultralytics YOLO for railway track monitoring.
 
-    Note: Generic pretrained COCO weights do not reliably detect small railway-specific
-    obstacles (such as ballast stones or small debris). Use custom-trained weights in
-    `ai-engine/training/` for domain-specific obstacle classes.
+    Supports all classes present in the loaded YOLO model (`self.model.names`).
+    Note: Generic pretrained COCO weights (yolov8n.pt) do not include `stone` or
+    `rock` classes; unknown objects inside the Track ROI are handled by `RoiAnomalyDetector`.
     """
 
     def __init__(
         self,
         weights_path: str = "yolov8n.pt",
-        confidence_threshold: float = 0.45,
+        confidence_threshold: float = 0.30,
+        iou_threshold: float = 0.45,
         class_map: Optional[Dict[str, str]] = None,
     ) -> None:
         self.model = YOLO(weights_path)
         self.confidence_threshold = confidence_threshold
-        self.class_map = class_map or DEFAULT_CLASS_MAP
+        self.iou_threshold = iou_threshold
+        self.class_map = class_map or {}
 
     def detect(self, frame_bgr: np.ndarray) -> List[RawDetection]:
         h, w = frame_bgr.shape[:2]
@@ -62,6 +76,8 @@ class YoloObjectDetector:
         results = self.model.predict(
             source=frame_bgr,
             conf=self.confidence_threshold,
+            iou=self.iou_threshold,
+            imgsz=640,
             verbose=False,
         )
 
@@ -73,15 +89,16 @@ class YoloObjectDetector:
             for box in res.boxes:
                 cls_idx = int(box.cls[0].item())
                 raw_name = str(names.get(cls_idx, "")).lower()
-                if raw_name not in self.class_map:
+                if not raw_name:
                     continue
 
+                category = self.class_map.get(raw_name) or categorize_class_name(raw_name)
                 conf = float(box.conf[0].item())
                 x1, y1, x2, y2 = box.xyxy[0].tolist()
                 detections.append(
                     RawDetection(
                         class_name=raw_name,
-                        category=self.class_map[raw_name],
+                        category=category,
                         confidence=round(conf, 3),
                         bbox_xyxy=(
                             round(max(0.0, min(1.0, x1 / w)), 4),

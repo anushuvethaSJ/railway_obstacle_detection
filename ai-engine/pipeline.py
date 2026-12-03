@@ -1,6 +1,7 @@
 import time
 from typing import Dict, List, Optional, Tuple
 import numpy as np
+from anomaly import RoiAnomalyDetector
 from detector import YoloObjectDetector
 from roi import NormalizedPoint, TrackRoiProcessor
 from stationary_tracker import StationaryObstacleTracker, TrackedObjectState
@@ -29,7 +30,7 @@ class RailwayAiPipeline:
     def __init__(
         self,
         weights_path: str = "yolov8n.pt",
-        confidence_threshold: float = 0.45,
+        confidence_threshold: float = 0.30,
         target_fps: float = 5.0,
     ) -> None:
         self.detector = YoloObjectDetector(
@@ -38,6 +39,7 @@ class RailwayAiPipeline:
         )
         self.min_interval_sec = 1.0 / max(target_fps, 0.5)
         self.sessions: Dict[str, SessionAiContext] = {}
+        self.anomaly_detector = RoiAnomalyDetector()
 
     def configure_session(
         self,
@@ -64,6 +66,7 @@ class RailwayAiPipeline:
         session_id: str,
         signal_id: str,
         frame_bgr: np.ndarray,
+        force: bool = False,
     ) -> Optional[List[TrackedObjectState]]:
         ctx = self.sessions.get(session_id)
         if ctx is None:
@@ -71,7 +74,7 @@ class RailwayAiPipeline:
             self.sessions[session_id] = ctx
 
         now = time.time()
-        if (now - ctx.last_inference_ts) < self.min_interval_sec:
+        if not force and (now - ctx.last_inference_ts) < self.min_interval_sec:
             return None
         ctx.last_inference_ts = now
 
@@ -87,5 +90,16 @@ class RailwayAiPipeline:
                 continue
             filtered_dets.append(det)
             roi_flags.append(in_roi)
+
+        if roi_configured:
+            anomalies = self.anomaly_detector.detect_anomalies(
+                session_id=session_id,
+                frame_bgr=frame_bgr,
+                roi_points=ctx.roi.polygon_points,
+                yolo_detections=filtered_dets,
+            )
+            for anom in anomalies:
+                filtered_dets.append(anom)
+                roi_flags.append(True)
 
         return ctx.tracker.update(filtered_dets, roi_flags, now_ts=now)

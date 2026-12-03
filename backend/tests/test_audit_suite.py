@@ -286,6 +286,59 @@ class RailwayAuditTests(unittest.TestCase):
             r3 = self.client.post("/api/devices/register", json=payload)
             self.assertEqual(r3.status_code, 403)
 
+    def test_serial_bridge_parser_and_endpoint(self):
+        from serial_bridge.bridge import parse_telemetry_line
+
+        self.assertIsNone(parse_telemetry_line("# DEBUG: boot", "ESP32-GATE-01"))
+        self.assertIsNone(parse_telemetry_line("{broken json", "ESP32-GATE-01"))
+        self.assertIsNone(parse_telemetry_line('{"gate_status": "CLOSED"}', "ESP32-GATE-01"))
+
+        raw = (
+            '{"gate_status":"CLOSED","pir_motion":true,"distance_cm":85.5,'
+            '"servo_angle":90,"scan_status":"SCANNING","obstacle_detected":true,'
+            '"buzzer_on":true,"red_led_on":true,"green_led_on":false,"timestamp":"T+1234ms"}'
+        )
+        parsed = parse_telemetry_line(raw, "ESP32-GATE-01")
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["gate_module_id"], "ESP32-GATE-01")
+        self.assertEqual(parsed["distance_cm"], 85.5)
+
+        self.fake_sb.store["devices"].append(
+            {
+                "id": "dev-ser-1",
+                "device_uid": "RAILWAY-ESP32-01",
+                "device_name": "Railway Gate ESP32",
+                "device_type": "ESP32_GATE",
+                "device_token_hash": hash_device_token("ser-tok"),
+                "is_revoked": False,
+            }
+        )
+        with (
+            patch("authentication.dependencies.get_supabase", return_value=self.fake_sb),
+            patch("gate_monitoring.router.get_supabase", return_value=self.fake_sb),
+        ):
+            res = self.client.post(
+                "/api/gate/serial-telemetry",
+                json=parsed,
+                headers={"X-Device-Uid": "RAILWAY-ESP32-01", "X-Device-Token": "ser-tok"},
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["transport"], "USB_SERIAL_BRIDGE")
+
+            latest = self.client.get("/api/gate/latest").json()
+            self.assertEqual(latest["ultrasonicDistanceCm"], 85.5)
+            self.assertEqual(latest["buzzerActive"], True)
+            self.assertEqual(latest["esp32WifiStatus"], "ONLINE")
+
+            # Invalid distance -> 422
+            bad = {**parsed, "distance_cm": 999.0}
+            bad_res = self.client.post(
+                "/api/gate/serial-telemetry",
+                json=bad,
+                headers={"X-Device-Uid": "RAILWAY-ESP32-01", "X-Device-Token": "ser-tok"},
+            )
+            self.assertEqual(bad_res.status_code, 422)
+
 
 if __name__ == "__main__":
     unittest.main()

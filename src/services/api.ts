@@ -221,4 +221,81 @@ export const backendApi = {
     });
     return res.ok && res.data ? { ok: true, data: normalizeAlert(res.data) } : (res as ApiResult<SystemAlertRecord>);
   },
+  getAiStatus: async (overrideBaseUrl?: string) => {
+    const base = (overrideBaseUrl || API_BASE_URL).replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/api/ai/status`);
+      if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText);
+        return { ok: false as const, error: text || `HTTP ${res.status}` };
+      }
+      const data = (await res.json()) as { enabled: boolean; model: string; error?: string | null };
+      return { ok: true as const, data };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : 'Backend unreachable',
+      };
+    }
+  },
+  detectFrame: async (
+    payload: {
+      session_id: string;
+      signal_id: string;
+      image_base64: string;
+      roi_points?: Array<[number, number]> | null;
+    },
+    overrideBaseUrl?: string
+  ) => {
+    const base = (overrideBaseUrl || API_BASE_URL).replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/api/ai/detect-frame`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText);
+        return { ok: false as const, error: text || `HTTP ${res.status}` };
+      }
+      const data = (await res.json()) as {
+        inferenceRan: boolean;
+        sessionId: string;
+        signalId: string;
+        timestamp: string;
+        frameWidth: number;
+        frameHeight: number;
+        roiConfigured: boolean;
+        detections: Array<{
+          trackingId: string;
+          className: string;
+          category: string;
+          confidence: number;
+          classification: 'STATIONARY' | 'MOVING' | 'UNKNOWN';
+          stationaryDurationSec: number;
+          inTrackRoi: boolean;
+          bbox: [number, number, number, number];
+          detectedAt: string;
+        }>;
+        obstacleDetected: boolean;
+      };
+      return { ok: true as const, data };
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : 'Backend unreachable',
+      };
+    }
+  },
+  resetAiBaseline: async (sessionId: string, overrideBaseUrl?: string) => {
+    const base = (overrideBaseUrl || API_BASE_URL).replace(/\/+$/, '');
+    try {
+      const res = await fetch(`${base}/api/ai/reset-baseline/${encodeURIComponent(sessionId)}`, {
+        method: 'POST',
+      });
+      return { ok: res.ok };
+    } catch {
+      return { ok: false };
+    }
+  },
 };

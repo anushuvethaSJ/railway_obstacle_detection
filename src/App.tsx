@@ -1,7 +1,9 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
+import { DroidCamProvider } from './context/DroidCamContext';
 import { TopNavigation } from './components/layout/TopNavigation';
+import { GlobalCameraBar } from './components/layout/GlobalCameraBar';
 import { Sidebar } from './components/layout/Sidebar';
 import { OverviewDashboard } from './components/modules/overview/OverviewDashboard';
 import { SignalManagement } from './components/modules/signals/SignalManagement';
@@ -17,6 +19,7 @@ const AppLayout: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#0b111e] flex flex-col font-sans">
       <TopNavigation />
+      <GlobalCameraBar />
       <div className="flex-1 flex overflow-hidden">
         <Sidebar />
         <main className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-7xl mx-auto w-full">
@@ -46,9 +49,11 @@ const AppLayout: React.FC = () => {
 export function App() {
   return (
     <AppProvider>
-      <BrowserRouter>
-        <AppLayout />
-      </BrowserRouter>
+      <DroidCamProvider>
+        <BrowserRouter>
+          <AppLayout />
+        </BrowserRouter>
+      </DroidCamProvider>
     </AppProvider>
   );
 }

@@ -1,6 +1,7 @@
 
+from collections import deque
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
@@ -17,6 +18,10 @@ router = APIRouter(
     prefix="/api/gate",
     tags=["gate_monitoring"]
 )
+
+_serial_latest_cache: Optional[dict] = None
+_serial_last_seen_utc: Optional[datetime] = None
+_serial_history_cache: deque = deque(maxlen=200)
 
 
 # ==========================================
@@ -65,14 +70,54 @@ class GateTelemetryPayload(BaseModel):
     recorded_at: str
 
 
+class SerialGateTelemetryPayload(BaseModel):
+    gate_module_id: str = Field(default="ESP32-GATE-01", min_length=2, max_length=64)
+    gate_status: Literal["OPEN", "CLOSED", "UNKNOWN"] = "UNKNOWN"
+    pir_motion: bool
+    distance_cm: float = Field(..., ge=0, le=500)
+    servo_angle: int = Field(..., ge=0, le=180)
+    scan_status: Literal["IDLE", "SCANNING", "FAULT", "OFFLINE"] = "IDLE"
+    obstacle_detected: bool
+    buzzer_on: bool
+    red_led_on: bool
+    green_led_on: bool
+    timestamp: str
+    recorded_at: Optional[str] = None
+
+
 # ==========================================
 # LATEST GATE TELEMETRY
 # ==========================================
 
 @router.get("/latest")
 def get_latest_gate_telemetry():
+    if _serial_latest_cache is not None:
+        is_recent = (
+            _serial_last_seen_utc is not None
+            and (datetime.now(timezone.utc) - _serial_last_seen_utc).total_seconds() <= 15.0
+        )
+        return {
+            **_serial_latest_cache,
+            "esp32WifiStatus": "ONLINE" if is_recent else "OFFLINE",
+        }
 
-    sb = get_supabase()
+    try:
+        sb = get_supabase()
+    except HTTPException:
+        return {
+            "gateModuleId": "ESP32-GATE-01",
+            "gateStatus": "UNKNOWN",
+            "pirMotionDetected": None,
+            "ultrasonicDistanceCm": None,
+            "servoPositionDeg": None,
+            "servoScanStatus": "OFFLINE",
+            "obstacleDetected": None,
+            "buzzerActive": None,
+            "redLedActive": None,
+            "greenLedActive": None,
+            "esp32WifiStatus": "OFFLINE",
+            "lastSensorUpdate": None,
+        }
 
     gate_res = (
         sb.table("gate_devices")
@@ -164,17 +209,137 @@ def get_gate_history(limit: int = 100):
             detail="Limit must be between 1 and 1000"
         )
 
-    sb = get_supabase()
+    if _serial_history_cache:
+        return list(_serial_history_cache)[:limit]
 
-    res = (
-        sb.table("sensor_readings")
-        .select("*")
-        .order("recorded_at", desc=True)
-        .limit(limit)
-        .execute()
+    try:
+        sb = get_supabase()
+        res = (
+            sb.table("sensor_readings")
+            .select("*")
+            .order("recorded_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        return res.data or []
+    except HTTPException:
+        return []
+
+
+@router.post("/serial-telemetry")
+async def ingest_serial_telemetry(
+    payload: SerialGateTelemetryPayload,
+    device: AuthDevice = Depends(get_authenticated_device),
+):
+    global _serial_latest_cache, _serial_last_seen_utc
+
+    if device.device_type != "ESP32_GATE":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only ESP32_GATE devices may post serial gate telemetry",
+        )
+
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
+    recorded_iso = payload.recorded_at or now_iso
+
+    latest_state = {
+        "gateModuleId": payload.gate_module_id,
+        "gateStatus": payload.gate_status,
+        "pirMotionDetected": payload.pir_motion,
+        "ultrasonicDistanceCm": float(payload.distance_cm),
+        "servoPositionDeg": payload.servo_angle,
+        "servoScanStatus": payload.scan_status,
+        "obstacleDetected": payload.obstacle_detected,
+        "buzzerActive": payload.buzzer_on,
+        "redLedActive": payload.red_led_on,
+        "greenLedActive": payload.green_led_on,
+        "esp32WifiStatus": "ONLINE",
+        "lastSensorUpdate": recorded_iso,
+        "esp32Timestamp": payload.timestamp,
+        "transport": "USB_SERIAL_BRIDGE",
+    }
+    _serial_latest_cache = latest_state
+    _serial_last_seen_utc = now_dt
+    _serial_history_cache.appendleft(
+        {
+            "id": f"SER-{int(now_dt.timestamp() * 1000)}",
+            "pir_motion": payload.pir_motion,
+            "ultrasonic_cm": float(payload.distance_cm),
+            "servo_angle": payload.servo_angle,
+            "servo_scan_status": payload.scan_status,
+            "obstacle_detected": payload.obstacle_detected,
+            "buzzer_active": payload.buzzer_on,
+            "red_led_active": payload.red_led_on,
+            "green_led_active": payload.green_led_on,
+            "recorded_at": recorded_iso,
+        }
     )
 
-    return res.data or []
+    # Best-effort persistence in Supabase when configured
+    try:
+        sb = get_supabase()
+        gate_res = (
+            sb.table("gate_devices")
+            .select("*")
+            .eq("gate_module_id", payload.gate_module_id)
+            .limit(1)
+            .execute()
+        )
+        existing_gate = gate_res.data[0] if gate_res.data else None
+        if existing_gate:
+            gate_id = existing_gate["id"]
+            sb.table("gate_devices").update(
+                {
+                    "gate_status": payload.gate_status,
+                    "wifi_status": "ONLINE",
+                    "last_heartbeat": now_iso,
+                    "updated_at": now_iso,
+                }
+            ).eq("id", gate_id).execute()
+        else:
+            inserted_gate = (
+                sb.table("gate_devices")
+                .insert(
+                    {
+                        "gate_module_id": payload.gate_module_id,
+                        "device_id": device.id,
+                        "location": "Prototype Crossing Gate (USB Serial)",
+                        "gate_status": payload.gate_status,
+                        "wifi_status": "ONLINE",
+                        "last_heartbeat": now_iso,
+                    }
+                )
+                .execute()
+            )
+            gate_id = inserted_gate.data[0]["id"]
+
+        sb.table("sensor_readings").insert(
+            {
+                "gate_device_id": gate_id,
+                "pir_motion": payload.pir_motion,
+                "ultrasonic_cm": payload.distance_cm,
+                "servo_angle": payload.servo_angle,
+                "servo_scan_status": payload.scan_status,
+                "obstacle_detected": payload.obstacle_detected,
+                "buzzer_active": payload.buzzer_on,
+                "red_led_active": payload.red_led_on,
+                "green_led_active": payload.green_led_on,
+                "recorded_at": recorded_iso,
+            }
+        ).execute()
+    except Exception:
+        pass
+
+    await telemetry_hub.broadcast("GATE_TELEMETRY", latest_state)
+
+    return {
+        "status": "ingested",
+        "transport": "USB_SERIAL_BRIDGE",
+        "device_uid": device.device_uid,
+        "gate_module_id": payload.gate_module_id,
+        "recorded_at": recorded_iso,
+    }
 
 
 # ==========================================
@@ -356,8 +521,26 @@ async def ingest_esp32_telemetry(
 
 @router.get("/status")
 def get_gate_connection_status():
+    if _serial_last_seen_utc is not None and _serial_latest_cache is not None:
+        age = (datetime.now(timezone.utc) - _serial_last_seen_utc).total_seconds()
+        is_online = age <= 15.0
+        return {
+            "connected": is_online,
+            "status": "ONLINE" if is_online else "OFFLINE",
+            "gate_module_id": _serial_latest_cache["gateModuleId"],
+            "wifi_status": "ONLINE" if is_online else "OFFLINE",
+            "last_heartbeat": _serial_last_seen_utc.isoformat(),
+            "seconds_since_heartbeat": round(age, 2),
+        }
 
-    sb = get_supabase()
+    try:
+        sb = get_supabase()
+    except HTTPException:
+        return {
+            "connected": False,
+            "status": "OFFLINE",
+            "message": "Waiting for ESP32 serial telemetry",
+        }
 
     gate_res = (
         sb.table("gate_devices")

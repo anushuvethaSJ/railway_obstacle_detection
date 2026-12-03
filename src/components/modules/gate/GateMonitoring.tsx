@@ -5,8 +5,26 @@ import { GlassCard } from '../../common/GlassCard';
 import { Badge } from '../../common/Badge';
 
 export const GateMonitoring: React.FC = () => {
-  const { gateTelemetry, gateHistory } = useApp();
-  const isOnline = gateTelemetry.esp32WifiStatus === 'ONLINE';
+  const { gateTelemetry, gateHistory, backendStatus } = useApp();
+  const isBackendUp = backendStatus === 'CONNECTED';
+  const hasData = gateTelemetry.lastSensorUpdate !== null;
+  const isOnline = isBackendUp && gateTelemetry.esp32WifiStatus === 'ONLINE' && hasData;
+
+  const connectionLabel = !isBackendUp
+    ? 'Backend unavailable'
+    : !hasData
+    ? 'Waiting for ESP32 data'
+    : isOnline
+    ? 'Connected'
+    : 'Disconnected';
+
+  const connectionVariant = !isBackendUp
+    ? 'danger'
+    : isOnline
+    ? 'success'
+    : !hasData
+    ? 'neutral'
+    : 'danger';
 
   return (
     <div className="space-y-6">
@@ -23,14 +41,14 @@ export const GateMonitoring: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          <Badge variant={isOnline ? 'success' : 'danger'}>
+          <Badge variant={connectionVariant}>
             {isOnline ? (
               <span className="flex items-center gap-1.5">
-                <Wifi className="w-3 h-3" /> ESP32 Wi-Fi: ONLINE
+                <Wifi className="w-3 h-3" /> ESP32 USB Bridge: {connectionLabel}
               </span>
             ) : (
               <span className="flex items-center gap-1.5">
-                <WifiOff className="w-3 h-3" /> ESP32 Wi-Fi: {gateTelemetry.esp32WifiStatus}
+                <WifiOff className="w-3 h-3" /> ESP32: {connectionLabel}
               </span>
             )}
           </Badge>
@@ -148,7 +166,10 @@ export const GateMonitoring: React.FC = () => {
             • PIR detects infrared motion and HC-SR04 measures acoustic distance; neither sensor reliably classifies humans vs. animals.
           </p>
           <p>
-            • Local detection (PIR, servo scan, ultrasonic, buzzer, LEDs) operates independently on the ESP32 even if Wi-Fi is unavailable.
+            • Local detection (PIR, servo scan, ultrasonic, buzzer, LEDs) operates independently on the ESP32 even without a laptop or internet connection.
+          </p>
+          <p>
+            • Live telemetry is transmitted from ESP32 over USB Serial (115200 baud) to the laptop Python bridge and forwarded to FastAPI.
           </p>
         </GlassCard>
       </div>

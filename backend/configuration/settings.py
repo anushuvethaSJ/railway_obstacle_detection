@@ -7,7 +7,10 @@ class Settings(BaseSettings):
     app_env: str = "development"
     host: str = "0.0.0.0"
     port: int = 8000
-    allowed_origins: str = "http://localhost:3000,https://railway-obstacle-detection.vercel.app"
+    allowed_origins: str = (
+        "http://localhost:3000,http://localhost:5173,http://127.0.0.1:5173,"
+        "https://railway-obstacle-detection.vercel.app"
+    )
 
     supabase_url: str = ""
     supabase_anon_key: str = ""
