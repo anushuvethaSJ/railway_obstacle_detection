@@ -33,3 +33,7 @@ dist-ssr
 !**/.env.example
 esp32-firmware/include/config.h
 .expo/
+
+backend/logs/
+backend/serial_bridge/.env
+backend/serial_bridge/.serial_bridge_token
